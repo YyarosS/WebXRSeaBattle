@@ -3,10 +3,115 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>WebXR Sea Battle</title>
+  <title>Морской бой — WebAR</title>
   <link rel="stylesheet" href="styles/main.css">
 </head>
 <body>
+  <main class="app">
+    <!-- Экран 1: Главное меню -->
+    <section id="screen-menu" class="screen">
+      <div class="card menu-card">
+        <header class="brand">
+          <span class="brand__tag">WebAR</span>
+          <h1 class="brand__title">Морской бой</h1>
+        </header>
+
+        <div class="menu-actions">
+          <button id="btn-create-room" class="btn btn--primary" type="button">
+            Создать комнату
+          </button>
+          <button id="btn-show-join" class="btn btn--secondary" type="button">
+            Присоединиться к игре
+          </button>
+        </div>
+
+        <form id="join-panel" class="join-panel hidden" novalidate>
+          <label class="join-panel__label" for="input-session-code">Код сессии</label>
+          <div class="join-panel__row">
+            <input
+              id="input-session-code"
+              class="input"
+              type="text"
+              maxlength="8"
+              autocomplete="off"
+              placeholder="Например, A7K3P9"
+            >
+            <button id="btn-join-battle" class="btn btn--primary" type="submit">
+              В бой
+            </button>
+          </div>
+          <p id="join-error" class="form-error hidden" role="alert"></p>
+        </form>
+      </div>
+    </section>
+
+    <!-- Экран 2: Расстановка кораблей -->
+    <section id="screen-placement" class="screen hidden">
+      <div class="card placement-card">
+        <header class="placement-header">
+          <button id="btn-back-menu" class="btn btn--ghost" type="button">
+            ← В меню
+          </button>
+
+          <div id="session-code-block" class="session-badge">
+            <span class="session-badge__label">Код сессии</span>
+            <strong id="session-code-value" class="session-badge__code">------</strong>
+          </div>
+        </header>
+
+        <div class="placement-body">
+          <div class="stage-placeholder">
+            <h2>Расстановка кораблей</h2>
+          </div>
+
+          <aside id="opponent-card" class="opponent-card" data-state="empty">
+            <span class="opponent-card__title">Соперник</span>
+            <div class="opponent-slot">
+              <div id="opponent-avatar" class="opponent-avatar" aria-hidden="true">
+                <!-- Иконка человечка (появляется при подключении соперника) -->
+                <svg class="icon-person" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <circle cx="24" cy="15" r="8" fill="currentColor" />
+                  <path d="M10 40C10 32.268 16.268 26 24 26C31.732 26 38 32.268 38 40" fill="currentColor" />
+                </svg>
+                <!-- Галочка готовности -->
+                <span class="ready-badge" aria-hidden="true">✓</span>
+              </div>
+              <p id="opponent-status" class="opponent-status">Ожидание соперника...</p>
+            </div>
+          </aside>
+        </div>
+
+        <footer class="placement-footer">
+          <button id="btn-ready" class="btn btn--primary btn--large" type="button">
+            Готов
+          </button>
+
+          <div class="demo-controls" aria-label="Тестовое управление соперником">
+            <span class="demo-controls__label">Тест без сервера:</span>
+            <button id="btn-sim-join" class="btn btn--tiny" type="button">
+              Соперник вошёл
+            </button>
+            <button id="btn-sim-ready" class="btn btn--tiny" type="button" disabled>
+              Соперник готов
+            </button>
+          </div>
+        </footer>
+      </div>
+    </section>
+
+    <!-- Экран 3: Игровая сессия -->
+    <section id="screen-game" class="screen hidden">
+      <div class="card game-card">
+        <div class="stage-placeholder stage-placeholder--game">
+          <h2>Игра</h2>
+        </div>
+        <button id="btn-game-exit" class="btn btn--secondary" type="button">
+          Выйти в меню
+        </button>
+      </div>
+    </section>
+  </main>
+
   <script type="module" src="scripts/main.js"></script>
 </body>
 </html>
