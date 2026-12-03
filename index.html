@@ -132,42 +132,45 @@
         <div id="ar-canvas-container" class="ar-canvas-container"></div>
 
         <div class="ar-hud">
-          <header class="ar-hud__top">
-            <span id="ar-mode-badge" class="ar-badge">Псевдо-AR • Подготовка</span>
-            <div id="turn-banner" class="turn-banner" data-turn="self">Ожидание начала боя...</div>
-            <div class="game-header__actions">
-              <button id="btn-reset-surface" class="btn btn--tiny hidden" type="button">Сбросить стол</button>
-              <button id="btn-toggle-ar" class="btn btn--tiny" type="button">AR / Псевдо-AR</button>
-              <button id="btn-toggle-radar" class="btn btn--tiny" type="button">2D-радар</button>
-              <button id="btn-game-exit" class="btn btn--ghost" type="button">Выйти</button>
+          <header class="ar-hud__players">
+            <div id="player-card-self" class="battle-player battle-player--self" data-active="false">
+              <div class="battle-player__avatar" aria-hidden="true">
+                <svg class="icon-person" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <circle cx="24" cy="15" r="8" fill="currentColor" />
+                  <path d="M10 40C10 32.268 16.268 26 24 26C31.732 26 38 32.268 38 40" fill="currentColor" />
+                </svg>
+              </div>
+              <span id="player-name-self" class="battle-player__name">Капитан</span>
+            </div>
+
+            <div id="player-card-opponent" class="battle-player battle-player--opponent" data-active="false">
+              <span id="player-name-opponent" class="battle-player__name">Соперник</span>
+              <div class="battle-player__avatar" aria-hidden="true">
+                <svg class="icon-person" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <circle cx="24" cy="15" r="8" fill="currentColor" />
+                  <path d="M10 40C10 32.268 16.268 26 24 26C31.732 26 38 32.268 38 40" fill="currentColor" />
+                </svg>
+              </div>
             </div>
           </header>
 
-          <footer class="ar-hud__bottom">
-            <span class="ar-legend ar-legend--own">Ваш флот</span>
-            <div class="ar-scale-controls" aria-label="Масштаб полей">
-              <button id="btn-scale-down" class="btn btn--tiny" type="button" title="Уменьшить поле">−</button>
+          <aside class="ar-scale-controls ar-scale-controls--vertical" aria-label="Масштаб полей">
+            <button id="btn-scale-up" class="btn btn--tiny" type="button" title="Увеличить поле">+</button>
+            <div class="ar-scale-slider-wrap">
               <input id="range-ar-scale" class="ar-scale-slider" type="range" min="40" max="250" step="5" value="100" aria-label="Масштаб">
-              <span id="ar-scale-value" class="ar-scale-value">100%</span>
-              <button id="btn-scale-up" class="btn btn--tiny" type="button" title="Увеличить поле">+</button>
             </div>
-            <span class="ar-legend ar-legend--enemy">Поле соперника</span>
+            <span id="ar-scale-value" class="ar-scale-value">100%</span>
+            <button id="btn-scale-down" class="btn btn--tiny" type="button" title="Уменьшить поле">−</button>
+          </aside>
+
+          <footer class="ar-hud__bottom">
+            <div class="game-header__actions">
+              <button id="btn-reset-surface" class="btn btn--tiny hidden" type="button">Сбросить стол</button>
+              <button id="btn-toggle-ar" class="btn btn--tiny" type="button">AR / Псевдо-AR</button>
+              <button id="btn-game-exit" class="btn btn--ghost" type="button">Выйти</button>
+            </div>
           </footer>
         </div>
-
-        <!-- Опциональный сворачиваемый 2D-радар (скрыт по умолчанию, чтобы не перекрывать 3D/AR) -->
-        <aside id="radar-drawer" class="radar-drawer hidden">
-          <div class="battle-grids">
-            <div class="battle-grid-panel">
-              <h3>Поле соперника</h3>
-              <div id="enemy-battle-grid" class="board-grid board-grid--compact"></div>
-            </div>
-            <div class="battle-grid-panel">
-              <h3>Ваш флот</h3>
-              <div id="own-battle-grid" class="board-grid board-grid--compact"></div>
-            </div>
-          </div>
-        </aside>
       </div>
     </section>
   </main>

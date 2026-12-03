@@ -129,9 +129,6 @@ export class AppController {
       requestMotionPermissions();
       this.toggleArMode();
     });
-    els.btnToggleRadar?.addEventListener('click', () => {
-      els.radarDrawer?.classList.toggle('hidden');
-    });
     const syncScaleUi = (scale) => {
       const pct = Math.round(scale * 100);
       if (els.rangeArScale) els.rangeArScale.value = String(pct);
@@ -326,10 +323,8 @@ export class AppController {
     if (this._sceneInitPromise) return this._sceneInitPromise;
 
     this._sceneInitPromise = (async () => {
-      const { arCanvasContainer, radarDrawer } = this.hudView.els;
+      const { arCanvasContainer } = this.hudView.els;
       if (!this.THREE) {
-        // Офлайн без Three.js — автоматически показываем 2D-радар
-        radarDrawer?.classList.remove('hidden');
         this._sceneInitialized = true;
         return;
       }
@@ -403,9 +398,7 @@ export class AppController {
       this._renderDraftPlacement();
     } else if (view.phase === GamePhase.BATTLE || view.phase === GamePhase.FINISHED) {
       this.hudView.setScreen('game');
-      this.hudView.renderBattleHud(view, (x, y) => {
-        this.sessionClient?.fireShot(new Coordinate(x, y));
-      });
+      this.hudView.renderBattleHud(view, this._getNickname());
       await this._ensureSceneReady();
       this.sceneRenderer.renderState(view);
       if (view.lastShotResult) {
@@ -438,6 +431,7 @@ export class AppController {
     const target = this.arController.getMode() === ArMode.SURFACE_AR
       ? ArMode.PSEUDO_AR
       : ArMode.SURFACE_AR;
+    this.hudView.resetArAlertState();
     try {
       await this.arController.switchMode(target);
     } catch (err) {
@@ -453,11 +447,11 @@ export class AppController {
 
   leaveSession() {
     this.arController.activeStrategy?.stop();
+    this.hudView.resetArAlertState();
     this._sceneInitialized = false;
     this._sceneInitPromise = null;
     this._arInitialized = false;
     this._arInitPromise = null;
-    this.hudView.els.radarDrawer?.classList.add('hidden');
     this.sessionClient?.disconnect();
     this.sessionClient = null;
     this.currentView = null;

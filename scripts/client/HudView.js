@@ -17,6 +17,7 @@ export class HudView {
       ['game', doc.getElementById('screen-game')],
     ]);
     this.currentScreen = 'menu';
+    this._lastArAlertKey = '';
 
     this.els = {
       nicknameInput: doc.getElementById('input-nickname'),
@@ -43,18 +44,16 @@ export class HudView {
 
       arVideo: doc.getElementById('ar-video'),
       arCanvasContainer: doc.getElementById('ar-canvas-container'),
-      arModeBadge: doc.getElementById('ar-mode-badge'),
+      playerCardSelf: doc.getElementById('player-card-self'),
+      playerNameSelf: doc.getElementById('player-name-self'),
+      playerCardOpponent: doc.getElementById('player-card-opponent'),
+      playerNameOpponent: doc.getElementById('player-name-opponent'),
       btnResetSurface: doc.getElementById('btn-reset-surface'),
       btnToggleAr: doc.getElementById('btn-toggle-ar'),
-      btnToggleRadar: doc.getElementById('btn-toggle-radar'),
-      radarDrawer: doc.getElementById('radar-drawer'),
       btnScaleDown: doc.getElementById('btn-scale-down'),
       btnScaleUp: doc.getElementById('btn-scale-up'),
       rangeArScale: doc.getElementById('range-ar-scale'),
       arScaleValue: doc.getElementById('ar-scale-value'),
-      turnBanner: doc.getElementById('turn-banner'),
-      enemyBattleGrid: doc.getElementById('enemy-battle-grid'),
-      ownBattleGrid: doc.getElementById('own-battle-grid'),
       btnGameExit: doc.getElementById('btn-game-exit'),
 
       summaryModal: doc.getElementById('modal-summary'),
@@ -115,20 +114,20 @@ export class HudView {
     }
   }
 
-  renderBattleHud(view, onEnemyCellClick) {
+  renderBattleHud(view, selfNickname = 'Капитан') {
     if (!view) return;
     const isMyTurn = view.currentTurnPlayerId === view.selfPlayerId;
-    if (this.els.turnBanner) {
-      this.els.turnBanner.textContent = isMyTurn
-        ? 'Ваш ход — выберите клетку соперника'
-        : `Ход соперника (${view.opponentNickname || 'Соперник'})...`;
-      this.els.turnBanner.dataset.turn = isMyTurn ? 'self' : 'opponent';
+    if (this.els.playerNameSelf) {
+      this.els.playerNameSelf.textContent = selfNickname || 'Капитан';
     }
-    if (this.els.enemyBattleGrid) {
-      this._renderGrid(this.els.enemyBattleGrid, view.trackingGrid, isMyTurn ? onEnemyCellClick : null, false);
+    if (this.els.playerNameOpponent) {
+      this.els.playerNameOpponent.textContent = view.opponentNickname || 'Соперник';
     }
-    if (this.els.ownBattleGrid) {
-      this._renderGrid(this.els.ownBattleGrid, view.ownBoardGrid, null, true);
+    if (this.els.playerCardSelf) {
+      this.els.playerCardSelf.dataset.active = isMyTurn ? 'true' : 'false';
+    }
+    if (this.els.playerCardOpponent) {
+      this.els.playerCardOpponent.dataset.active = isMyTurn ? 'false' : 'true';
     }
   }
 
@@ -198,21 +197,28 @@ export class HudView {
     this.els.historyModal?.classList.add('hidden');
   }
 
+  resetArAlertState() {
+    this._lastArAlertKey = '';
+  }
+
   showArStatusBadge(mode, ok, errorMsg = '') {
     if (this.els.btnResetSurface) {
       this.els.btnResetSurface.classList.toggle('hidden', mode !== ArMode.SURFACE_AR);
     }
-    if (!this.els.arModeBadge) return;
-    if (mode === ArMode.SURFACE_AR) {
-      this.els.arModeBadge.textContent = ok
-        ? '8th Wall SLAM • Стол зафиксирован'
-        : '8th Wall SLAM • Калибровка...';
-    } else if (errorMsg) {
-      this.els.arModeBadge.textContent = `Псевдо-AR (${errorMsg})`;
-    } else {
-      this.els.arModeBadge.textContent = ok
-        ? 'Псевдо-AR (Камера) • Активен'
-        : 'Псевдо-AR (Камера) • Поиск...';
+    if (typeof window === 'undefined' || typeof window.alert !== 'function') return;
+
+    if (mode === ArMode.SURFACE_AR && ok) {
+      const key = 'surface-fixed';
+      if (this._lastArAlertKey !== key) {
+        this._lastArAlertKey = key;
+        window.alert('Стол зафиксирован. AR-режим активен.');
+      }
+    } else if (mode !== ArMode.SURFACE_AR && errorMsg) {
+      const key = `error:${errorMsg}`;
+      if (this._lastArAlertKey !== key) {
+        this._lastArAlertKey = key;
+        window.alert(`Ошибка AR-режима: ${errorMsg}`);
+      }
     }
   }
 }
