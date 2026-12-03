@@ -10,15 +10,51 @@ export class IPeerTransport {
   close() { throw new Error('Not implemented'); }
 }
 
+const DEFAULT_PEER_OPTIONS = {
+  debug: 1,
+  config: {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' },
+    ],
+  },
+};
+
+function formatPeerError(err, action) {
+  const type = err?.type || '';
+  if (type === 'peer-unavailable') {
+    return 'Комната с таким кодом не найдена. Проверьте код или убедитесь, что хост в сети.';
+  }
+  if (type === 'unavailable-id') {
+    return 'Код комнаты уже занят. Попробуйте создать комнату ещё раз.';
+  }
+  if (type === 'network' || type === 'server-error' || type === 'socket-error') {
+    return 'Не удалось подключиться к сигнальному серверу PeerJS. Проверьте сеть или включите «Локальный режим» для игры в двух вкладках.';
+  }
+  const base = err?.message || 'Неизвестная ошибка сети';
+  return action === 'host'
+    ? `Не удалось создать комнату: ${base}`
+    : `Не удалось подключиться к комнате: ${base}`;
+}
+
 /**
  * Транспорт поверх PeerJS (WebRTC DataChannel).
  */
 export class PeerJsTransport extends IPeerTransport {
   constructor(peerOptions = {}) {
     super();
-    this.peerOptions = peerOptions;
+    this.peerOptions = {
+      ...DEFAULT_PEER_OPTIONS,
+      ...peerOptions,
+      config: {
+        ...DEFAULT_PEER_OPTIONS.config,
+        ...(peerOptions.config || {}),
+      },
+    };
     this.peer = null;
     this.connections = new Map();
+    this._pendingQueues = new Map();
     this._messageHandlers = [];
     this._disconnectHandlers = [];
   }
@@ -26,46 +62,111 @@ export class PeerJsTransport extends IPeerTransport {
   _requirePeerCtor() {
     const PeerCtor = typeof window !== 'undefined' ? window.Peer : null;
     if (!PeerCtor) {
-      throw new Error('PeerJS не загружен. Проверьте подключение peerjs.min.js');
+      throw new Error('PeerJS не загружен. Проверьте доступ к интернету или включите «Локальный режим».');
     }
     return PeerCtor;
   }
 
   _bindConnection(conn) {
+    if (!conn || conn.__bound) return;
+    conn.__bound = true;
     this.connections.set(conn.peer, conn);
+
+    const flushQueue = () => {
+      const queue = this._pendingQueues.get(conn.peer);
+      if (!queue || queue.length === 0) return;
+      while (queue.length > 0 && conn.open) {
+        conn.send(queue.shift());
+      }
+    };
+
+    if (conn.open) {
+      flushQueue();
+    } else {
+      conn.on('open', flushQueue);
+    }
+
     conn.on('data', (data) => {
       this._messageHandlers.forEach((cb) => cb(conn.peer, data));
     });
     conn.on('close', () => {
       this.connections.delete(conn.peer);
+      this._pendingQueues.delete(conn.peer);
       this._disconnectHandlers.forEach((cb) => cb(conn.peer));
+    });
+    conn.on('error', () => {
+      this.connections.delete(conn.peer);
     });
   }
 
-  host(peerId) {
+  host(peerId, timeoutMs = 12000) {
     const PeerCtor = this._requirePeerCtor();
     return new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (fn, arg) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn(arg);
+      };
+
+      const timer = setTimeout(() => {
+        this.close();
+        done(reject, new Error('Таймаут подключения к серверу PeerJS. Проверьте интернет или используйте «Локальный режим».'));
+      }, timeoutMs);
+
       this.peer = new PeerCtor(peerId, this.peerOptions);
-      this.peer.on('open', () => resolve());
-      this.peer.on('error', (err) => reject(err));
+      this.peer.on('open', () => done(resolve));
+      this.peer.on('error', (err) => {
+        if (!settled) {
+          this.close();
+          done(reject, new Error(formatPeerError(err, 'host')));
+        }
+      });
+      // Подписываемся на data СРАЗУ при входящем соединении, чтобы не потерять первый JOIN_REQUEST
       this.peer.on('connection', (conn) => {
-        conn.on('open', () => this._bindConnection(conn));
+        this._bindConnection(conn);
       });
     });
   }
 
-  connect(peerId) {
+  connect(peerId, timeoutMs = 12000) {
     const PeerCtor = this._requirePeerCtor();
     return new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (fn, arg) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn(arg);
+      };
+
+      const timer = setTimeout(() => {
+        this.close();
+        done(reject, new Error('Таймаут подключения к комнате. Проверьте код сессии или включите «Локальный режим».'));
+      }, timeoutMs);
+
       this.peer = new PeerCtor(undefined, this.peerOptions);
-      this.peer.on('error', (err) => reject(err));
+      this.peer.on('error', (err) => {
+        if (!settled) {
+          this.close();
+          done(reject, new Error(formatPeerError(err, 'connect')));
+        }
+      });
       this.peer.on('open', () => {
         const conn = this.peer.connect(peerId, { reliable: true });
-        conn.on('open', () => {
-          this._bindConnection(conn);
-          resolve();
+        this._bindConnection(conn);
+        if (conn.open) {
+          done(resolve);
+        } else {
+          conn.on('open', () => done(resolve));
+        }
+        conn.on('error', (err) => {
+          if (!settled) {
+            this.close();
+            done(reject, new Error(formatPeerError(err, 'connect')));
+          }
         });
-        conn.on('error', (err) => reject(err));
       });
     });
   }
@@ -74,6 +175,12 @@ export class PeerJsTransport extends IPeerTransport {
     const conn = this.connections.get(peerId);
     if (conn && conn.open) {
       conn.send(msg);
+      return;
+    }
+    if (conn) {
+      const queue = this._pendingQueues.get(peerId) || [];
+      queue.push(msg);
+      this._pendingQueues.set(peerId, queue);
     }
   }
 
@@ -90,6 +197,7 @@ export class PeerJsTransport extends IPeerTransport {
       try { conn.close(); } catch { /* ignore */ }
     }
     this.connections.clear();
+    this._pendingQueues.clear();
     if (this.peer) {
       try { this.peer.destroy(); } catch { /* ignore */ }
       this.peer = null;
