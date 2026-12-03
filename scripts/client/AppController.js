@@ -133,6 +133,10 @@ export class AppController {
       syncScaleUi(this.arController.setScale(pct / 100));
     });
     els.btnBackMenu?.addEventListener('click', () => this.leaveSession());
+    els.sessionCodeBlock?.addEventListener('click', () => {
+      if (!this._sessionCode || !navigator.clipboard) return;
+      navigator.clipboard.writeText(this._sessionCode).catch(() => {});
+    });
     els.btnGameExit?.addEventListener('click', () => this.leaveSession());
     els.btnSummaryMenu?.addEventListener('click', () => this.leaveSession());
     els.btnRematch?.addEventListener('click', () => {
@@ -217,33 +221,52 @@ export class AppController {
     });
   }
 
-  async startAsHost(nickname) {
-    this.hudView.showError('');
-    const transport = this._createTransport();
-    const hostSession = new HostGameSession({ transport, historyRepo: this.historyRepo });
-    this.sessionClient = new LocalHostClientAdapter(hostSession);
-    this._attachClientCallbacks();
+  _setMenuBusy(busy, statusText = '') {
+    const { btnCreateRoom, btnJoinBattle } = this.hudView.els;
+    if (btnCreateRoom) btnCreateRoom.disabled = busy;
+    if (btnJoinBattle) btnJoinBattle.disabled = busy;
+    this.hudView.showError(statusText);
+  }
 
-    const codeObj = await this.sessionClient.connect('', nickname);
-    this._sessionCode = codeObj.value;
-    this._draftBoard.clear();
-    this._autoPlaceDraft();
-    this.hudView.setScreen('placement');
-    this._renderDraftPlacement();
+  async startAsHost(nickname) {
+    this._setMenuBusy(true, 'Создание комнаты...');
+    try {
+      const transport = this._createTransport();
+      const hostSession = new HostGameSession({ transport, historyRepo: this.historyRepo });
+      this.sessionClient = new LocalHostClientAdapter(hostSession);
+      this._attachClientCallbacks();
+
+      const codeObj = await this.sessionClient.connect('', nickname);
+      this._sessionCode = codeObj.value;
+      this._draftBoard.clear();
+      this._autoPlaceDraft();
+      this.hudView.setScreen('placement');
+      this._renderDraftPlacement();
+      this._setMenuBusy(false, '');
+    } catch (err) {
+      this.sessionClient = null;
+      this._setMenuBusy(false, err?.message || 'Не удалось создать комнату.');
+    }
   }
 
   async joinAsGuest(code, nickname) {
-    this.hudView.showError('');
-    const transport = this._createTransport();
-    this.sessionClient = new PeerSessionClient(transport, this.historyRepo);
-    this._attachClientCallbacks();
+    this._setMenuBusy(true, `Подключение к комнате ${code}...`);
+    try {
+      const transport = this._createTransport();
+      this.sessionClient = new PeerSessionClient(transport, this.historyRepo);
+      this._attachClientCallbacks();
 
-    this._sessionCode = code.toUpperCase();
-    await this.sessionClient.connect(this._sessionCode, nickname);
-    this._draftBoard.clear();
-    this._autoPlaceDraft();
-    this.hudView.setScreen('placement');
-    this._renderDraftPlacement();
+      this._sessionCode = code.toUpperCase();
+      await this.sessionClient.connect(this._sessionCode, nickname);
+      this._draftBoard.clear();
+      this._autoPlaceDraft();
+      this.hudView.setScreen('placement');
+      this._renderDraftPlacement();
+      this._setMenuBusy(false, '');
+    } catch (err) {
+      this.sessionClient = null;
+      this._setMenuBusy(false, err?.message || 'Не удалось подключиться к комнате.');
+    }
   }
 
   _autoPlaceDraft() {

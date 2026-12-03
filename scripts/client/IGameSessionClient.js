@@ -88,6 +88,18 @@ export class PeerSessionClient extends IGameSessionClient {
 
     await this.transport.connect(this.hostPeerId);
     this._send(MessageType.JOIN_REQUEST, { nickname: nick });
+
+    // Повторяем JOIN_REQUEST до получения первого снимка состояния (защита от потери первого пакета)
+    let attempts = 0;
+    this._joinRetryTimer = setInterval(() => {
+      attempts += 1;
+      if (this._lastStateVersion > 0 || attempts >= 4) {
+        clearInterval(this._joinRetryTimer);
+        this._joinRetryTimer = null;
+        return;
+      }
+      this._send(MessageType.JOIN_REQUEST, { nickname: nick });
+    }, 1200);
   }
 
   _send(type, payload = {}) {
@@ -153,6 +165,10 @@ export class PeerSessionClient extends IGameSessionClient {
   }
 
   disconnect() {
+    if (this._joinRetryTimer) {
+      clearInterval(this._joinRetryTimer);
+      this._joinRetryTimer = null;
+    }
     this._send(MessageType.PLAYER_LEFT);
     this.transport.close();
   }
