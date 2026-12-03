@@ -5,6 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Морской бой — WebAR</title>
   <link rel="stylesheet" href="styles/main.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.164.1/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.164.1/examples/jsm/",
+        "mindar-image-three": "https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js"
+      }
+    }
+  </script>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
 </head>
 <body>
@@ -39,6 +48,9 @@
           <button id="btn-open-history" class="btn btn--ghost" type="button">
             История боёв
           </button>
+          <a class="btn btn--ghost" href="assets/marker_logo.png" target="_blank" rel="noopener">
+            Открыть AR-маркер
+          </a>
         </div>
 
         <label class="transport-toggle">

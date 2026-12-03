@@ -150,6 +150,8 @@ body {
   padding: 13px 20px;
   font-size: 1rem;
   font-weight: 600;
+  text-decoration: none;
+  text-align: center;
   cursor: pointer;
   transition: transform var(--transition), background-color var(--transition), border-color var(--transition), opacity var(--transition);
 }

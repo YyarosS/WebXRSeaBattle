@@ -34,10 +34,22 @@ export class MindArMarkerTracker extends IArTrackingStrategy {
     }
   }
 
+  async _loadMindArCtor() {
+    if (typeof window !== 'undefined' && window.MINDAR?.IMAGE?.MindARThree) {
+      return window.MINDAR.IMAGE.MindARThree;
+    }
+    try {
+      const mod = await import('mindar-image-three');
+      return mod.MindARThree || null;
+    } catch {
+      return null;
+    }
+  }
+
   async start(video, root) {
-    const MindARThree = typeof window !== 'undefined' ? window.MINDAR?.IMAGE?.MindARThree : null;
+    const MindARThree = await this._loadMindArCtor();
     const hasMarker = await this._markerExists();
-    if (!MindARThree || !hasMarker) {
+    if (!MindARThree || !hasMarker || !video?.parentElement) {
       throw new Error('MindAR или файл маркера (.mind) недоступен');
     }
 
@@ -45,9 +57,15 @@ export class MindArMarkerTracker extends IArTrackingStrategy {
       container: video.parentElement,
       imageTargetSrc: this.markerFileUrl,
     });
+    const { renderer, scene, camera } = this.mindarThree;
     const anchorObj = this.mindarThree.addAnchor(0);
     this.anchor = anchorObj.group;
-    if (root) this.anchor.add(root);
+
+    if (root) {
+      root.scale.setScalar(0.35);
+      root.rotation.set(Math.PI / 2, 0, 0);
+      this.anchor.add(root);
+    }
 
     anchorObj.onTargetFound = () => {
       this._tracking = true;
@@ -59,11 +77,17 @@ export class MindArMarkerTracker extends IArTrackingStrategy {
     };
 
     await this.mindarThree.start();
+    renderer.setAnimationLoop(() => {
+      renderer.render(scene, camera);
+    });
   }
 
   stop() {
     if (this.mindarThree) {
-      try { this.mindarThree.stop(); } catch { /* ignore */ }
+      try {
+        this.mindarThree.renderer?.setAnimationLoop(null);
+        this.mindarThree.stop();
+      } catch { /* ignore */ }
       this.mindarThree = null;
     }
     this._tracking = false;
