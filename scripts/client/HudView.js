@@ -198,15 +198,17 @@ export class HudView {
     this.els.historyModal?.classList.add('hidden');
   }
 
-  showArStatusBadge(mode, ok) {
+  showArStatusBadge(mode, ok, errorMsg = '') {
     if (this.els.btnResetSurface) {
       this.els.btnResetSurface.classList.toggle('hidden', mode !== ArMode.SURFACE_AR);
     }
     if (!this.els.arModeBadge) return;
     if (mode === ArMode.SURFACE_AR) {
       this.els.arModeBadge.textContent = ok
-        ? 'AlvaAR (Стол) • Привязано'
-        : 'AlvaAR • Плавно водите по столу...';
+        ? '8th Wall SLAM • Стол зафиксирован'
+        : '8th Wall SLAM • Калибровка...';
+    } else if (errorMsg) {
+      this.els.arModeBadge.textContent = `Псевдо-AR (${errorMsg})`;
     } else {
       this.els.arModeBadge.textContent = ok
         ? 'Псевдо-AR (Камера) • Активен'
