@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Морской бой — WebAR</title>
   <link rel="stylesheet" href="styles/main.css">
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
 </head>
 <body>
   <main class="app">
@@ -16,6 +17,18 @@
           <h1 class="brand__title">Морской бой</h1>
         </header>
 
+        <div class="field-group">
+          <label class="join-panel__label" for="input-nickname">Ник игрока</label>
+          <input
+            id="input-nickname"
+            class="input input--plain"
+            type="text"
+            maxlength="32"
+            autocomplete="nickname"
+            placeholder="Капитан"
+          >
+        </div>
+
         <div class="menu-actions">
           <button id="btn-create-room" class="btn btn--primary" type="button">
             Создать комнату
@@ -23,7 +36,15 @@
           <button id="btn-show-join" class="btn btn--secondary" type="button">
             Присоединиться к игре
           </button>
+          <button id="btn-open-history" class="btn btn--ghost" type="button">
+            История боёв
+          </button>
         </div>
+
+        <label class="transport-toggle">
+          <input id="toggle-local-transport" type="checkbox">
+          <span>Локальный режим (две вкладки без сети)</span>
+        </label>
 
         <form id="join-panel" class="join-panel hidden" novalidate>
           <label class="join-panel__label" for="input-session-code">Код сессии</label>
@@ -60,20 +81,24 @@
         </header>
 
         <div class="placement-body">
-          <div class="stage-placeholder">
-            <h2>Расстановка кораблей</h2>
+          <div class="placement-stage">
+            <div class="placement-toolbar">
+              <button id="btn-auto-place" class="btn btn--tiny" type="button">Случайно</button>
+              <button id="btn-rotate-ship" class="btn btn--tiny" type="button">Повернуть</button>
+              <button id="btn-clear-board" class="btn btn--tiny" type="button">Очистить</button>
+            </div>
+            <p id="placement-hint" class="placement-hint">Расставьте 10 кораблей на поле 10×10</p>
+            <div id="placement-grid" class="board-grid" aria-label="Поле расстановки 10 на 10"></div>
           </div>
 
           <aside id="opponent-card" class="opponent-card" data-state="empty">
             <span class="opponent-card__title">Соперник</span>
             <div class="opponent-slot">
               <div id="opponent-avatar" class="opponent-avatar" aria-hidden="true">
-                <!-- Иконка человечка (появляется при подключении соперника) -->
                 <svg class="icon-person" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
                   <circle cx="24" cy="15" r="8" fill="currentColor" />
                   <path d="M10 40C10 32.268 16.268 26 24 26C31.732 26 38 32.268 38 40" fill="currentColor" />
                 </svg>
-                <!-- Галочка готовности -->
                 <span class="ready-badge" aria-hidden="true">✓</span>
               </div>
               <p id="opponent-status" class="opponent-status">Ожидание соперника...</p>
@@ -85,32 +110,85 @@
           <button id="btn-ready" class="btn btn--primary btn--large" type="button">
             Готов
           </button>
-
-          <div class="demo-controls" aria-label="Тестовое управление соперником">
-            <span class="demo-controls__label">Тест без сервера:</span>
-            <button id="btn-sim-join" class="btn btn--tiny" type="button">
-              Соперник вошёл
-            </button>
-            <button id="btn-sim-ready" class="btn btn--tiny" type="button" disabled>
-              Соперник готов
-            </button>
-          </div>
         </footer>
       </div>
     </section>
 
-    <!-- Экран 3: Игровая сессия -->
+    <!-- Экран 3: Игровая сессия (WebAR / Псевдо-AR + 3D + HUD) -->
     <section id="screen-game" class="screen hidden">
       <div class="card game-card">
-        <div class="stage-placeholder stage-placeholder--game">
-          <h2>Игра</h2>
+        <header class="game-header">
+          <span id="ar-mode-badge" class="ar-badge">Псевдо-AR • Подготовка</span>
+          <div class="game-header__actions">
+            <button id="btn-toggle-ar" class="btn btn--tiny" type="button">AR / Псевдо-AR</button>
+            <button id="btn-game-exit" class="btn btn--ghost" type="button">Выйти</button>
+          </div>
+        </header>
+
+        <div id="turn-banner" class="turn-banner" data-turn="self">Ожидание начала боя...</div>
+
+        <div class="ar-viewport">
+          <video id="ar-video" class="ar-video" playsinline muted autoplay></video>
+          <div id="ar-canvas-container" class="ar-canvas-container"></div>
         </div>
-        <button id="btn-game-exit" class="btn btn--secondary" type="button">
-          Выйти в меню
-        </button>
+
+        <div class="battle-grids">
+          <div class="battle-grid-panel">
+            <h3>Поле соперника</h3>
+            <div id="enemy-battle-grid" class="board-grid board-grid--compact"></div>
+          </div>
+          <div class="battle-grid-panel">
+            <h3>Ваш флот</h3>
+            <div id="own-battle-grid" class="board-grid board-grid--compact"></div>
+          </div>
+        </div>
       </div>
     </section>
   </main>
+
+  <!-- Модальное окно итогов боя -->
+  <div id="modal-summary" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="card modal__card">
+      <h2 id="summary-title" class="modal__title">Бой завершён</h2>
+      <div id="summary-details" class="modal__body"></div>
+      <div class="modal__actions">
+        <button id="btn-rematch" class="btn btn--primary" type="button">Реванш</button>
+        <button id="btn-summary-menu" class="btn btn--secondary" type="button">В меню</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно локальной истории боёв -->
+  <div id="modal-history" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="card modal__card modal__card--wide">
+      <header class="modal__header">
+        <h2 class="modal__title">История боёв</h2>
+        <button id="btn-close-history" class="btn btn--ghost" type="button">Закрыть</button>
+      </header>
+      <div class="history-table-wrap">
+        <table class="history-table">
+          <thead>
+            <tr>
+              <th>Соперник</th>
+              <th>Результат</th>
+              <th>Дата</th>
+              <th>Начало</th>
+              <th>Конец</th>
+              <th>Точность</th>
+            </tr>
+          </thead>
+          <tbody id="history-table-body"></tbody>
+        </table>
+      </div>
+      <div class="modal__actions">
+        <button id="btn-export-history" class="btn btn--primary" type="button">Сохранить в JSON</button>
+        <label class="btn btn--secondary file-btn">
+          Загрузить JSON
+          <input id="input-import-history" type="file" accept=".json,application/json" hidden>
+        </label>
+      </div>
+    </div>
+  </div>
 
   <script type="module" src="scripts/main.js"></script>
 </body>
