@@ -1,3 +1,16 @@
+export const MIN_AR_SCALE = 0.4;
+export const MAX_AR_SCALE = 2.4;
+
+export function scaleToDisplayPercent(scale) {
+  const clamped = Math.max(MIN_AR_SCALE, Math.min(MAX_AR_SCALE, scale));
+  return Math.round(((clamped - MIN_AR_SCALE) / (MAX_AR_SCALE - MIN_AR_SCALE)) * 100);
+}
+
+export function displayPercentToScale(percent) {
+  const clampedPct = Math.max(0, Math.min(100, Number(percent) || 0));
+  return MIN_AR_SCALE + (clampedPct / 100) * (MAX_AR_SCALE - MIN_AR_SCALE);
+}
+
 export const ArMode = Object.freeze({
   SURFACE_AR: 'SURFACE_AR',
   PSEUDO_AR: 'PSEUDO_AR',
@@ -43,8 +56,10 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
     this._resizeHandler = null;
     this._running = false;
     this._tracking = false;
-    this._baseScale = 0.24;
+    this._baseScale = 0.26;
     this.userScale = 1;
+    this._THREE = null;
+    this._needsInitialPlacement = false;
     this._listeners = [];
   }
 
@@ -104,7 +119,9 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
     this._video = video;
     this._sceneRenderer = sceneRenderer;
     this._sceneRoot = root;
+    this._THREE = THREE;
     this._tracking = false;
+    this._needsInitialPlacement = true;
 
     const hostEl = video.parentElement;
     const canvas = document.createElement('canvas');
@@ -179,9 +196,9 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
           rim.position.set(-5, 4, -4);
           scene.add(hemi, dir, rim);
 
-          // Начальная позиция и наклон камеры над столом (y = 0), чтобы поля были в центре экрана
+          // Начальная позиция и наклон камеры над столом (y = 0)
           camera.position.set(0, 1.15, 0);
-          camera.rotation.set(-0.48, 0, 0);
+          camera.rotation.set(-0.52, 0, 0);
           camera.updateMatrixWorld(true);
           XR8.XrController.updateCameraProjectionMatrix({
             origin: camera.position,
@@ -189,11 +206,10 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
           });
 
           if (root) {
-            root.position.set(0, 0, -1.85);
-            root.rotation.set(0, 0, 0);
             root.scale.setScalar(this._baseScale * this.userScale);
             root.visible = true;
             scene.add(root);
+            this._placeRootInFrontOfCamera(camera);
           }
 
           this._sceneRenderer?.setExternalRenderActive(true, camera);
@@ -217,7 +233,16 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
           }
         },
         onUpdate: ({ processCpuResult }) => {
-          const status = processCpuResult?.reality?.trackingStatus;
+          const reality = processCpuResult?.reality;
+          if (!reality) return;
+          if (this._needsInitialPlacement && reality.position && reality.rotation) {
+            const xrScene = XR8.Threejs.xrScene();
+            if (xrScene?.camera) {
+              this._placeRootInFrontOfCamera(xrScene.camera);
+              this._needsInitialPlacement = false;
+            }
+          }
+          const status = reality.trackingStatus;
           if (!status) return;
           this._setTracking(status === 'NORMAL');
         },
@@ -254,10 +279,53 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
     this._listeners.forEach((cb) => cb(next));
   }
 
+  _placeRootInFrontOfCamera(camera) {
+    const THREE = this._THREE;
+    if (!this._sceneRoot || !camera || !THREE) return;
+
+    camera.updateMatrixWorld(true);
+    const camPos = new THREE.Vector3();
+    const camDir = new THREE.Vector3(0, 0, -1);
+    camera.getWorldPosition(camPos);
+    camDir.applyQuaternion(camera.quaternion).normalize();
+
+    // Поворачиваем поля по горизонтали лицом к камере
+    const yaw = Math.atan2(-camDir.x, -camDir.z);
+
+    if (camDir.y < -0.15) {
+      // Камера направлена вниз на стол/пол — пересекаем луч взгляда с плоскостью стола (y = 0)
+      const tRaw = (0 - camPos.y) / camDir.y;
+      const dist = Math.max(0.85, Math.min(2.3, tRaw));
+      this._sceneRoot.position.set(
+        camPos.x + camDir.x * dist,
+        0,
+        camPos.z + camDir.z * dist,
+      );
+    } else {
+      // Камера смотрит прямо — размещаем поля прямо по центру взгляда на комфортной дистанции
+      const dist = 1.55;
+      this._sceneRoot.position.set(
+        camPos.x + camDir.x * dist,
+        Math.max(-0.5, camPos.y + camDir.y * dist - 0.15),
+        camPos.z + camDir.z * dist,
+      );
+    }
+
+    this._sceneRoot.rotation.set(0, yaw, 0);
+    this._sceneRoot.scale.setScalar(this._baseScale * this.userScale);
+    this._sceneRoot.visible = true;
+  }
+
   resetSurface() {
     if (!this._running || !window.XR8?.XrController) return;
     try {
-      window.XR8.XrController.recenter();
+      const xrScene = window.XR8.Threejs?.xrScene?.();
+      if (xrScene?.camera) {
+        this._placeRootInFrontOfCamera(xrScene.camera);
+      } else {
+        window.XR8.XrController.recenter();
+        this._needsInitialPlacement = true;
+      }
     } catch { /* ignore */ }
   }
 
@@ -286,7 +354,7 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
   }
 
   setScale(factor) {
-    this.userScale = Math.max(0.4, Math.min(2.5, factor));
+    this.userScale = Math.max(MIN_AR_SCALE, Math.min(MAX_AR_SCALE, factor));
     if (this._sceneRoot) {
       this._sceneRoot.scale.setScalar(this._baseScale * this.userScale);
     }
@@ -371,13 +439,13 @@ export class PseudoArCameraTracker extends IArTrackingStrategy {
     this.boardYaw += dx * 0.006;
     this.boardPitch = Math.max(-0.35, Math.min(1.15, this.boardPitch + dy * 0.006));
     if (pinch) {
-      this.boardScale = Math.max(0.4, Math.min(2.5, this.boardScale + pinch * 0.003));
+      this.boardScale = Math.max(MIN_AR_SCALE, Math.min(MAX_AR_SCALE, this.boardScale + pinch * 0.003));
     }
     this._applyTransform();
   }
 
   setScale(factor) {
-    this.boardScale = Math.max(0.4, Math.min(2.5, factor));
+    this.boardScale = Math.max(MIN_AR_SCALE, Math.min(MAX_AR_SCALE, factor));
     this._applyTransform();
     return this.boardScale;
   }
@@ -491,7 +559,7 @@ export class ArModeController {
   }
 
   setScale(factor) {
-    const clamped = Math.max(0.4, Math.min(2.5, factor));
+    const clamped = Math.max(MIN_AR_SCALE, Math.min(MAX_AR_SCALE, factor));
     this.surfaceTracker.userScale = clamped;
     this.pseudoTracker.boardScale = clamped;
     if (this.activeStrategy && typeof this.activeStrategy.setScale === 'function') {

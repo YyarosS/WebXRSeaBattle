@@ -40,6 +40,10 @@ export class BattleSceneRenderer {
     this._rafId = null;
     this._cellSize = 0.22;
     this._cellGap = 0.02;
+    this._boardOffsetZ = 1.42;
+    this._ownTargetZ = -1.42;
+    this._enemyTargetZ = 1.42;
+    this._layoutInitialized = false;
     this._clockStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
   }
 
@@ -61,8 +65,8 @@ export class BattleSceneRenderer {
     const h = container.clientHeight || window.innerHeight || 500;
 
     this.camera = new THREE.PerspectiveCamera(46, w / h, 0.1, 100);
-    this.camera.position.set(0, 3.6, 4.1);
-    this.camera.lookAt(0, -0.1, 0);
+    this.camera.position.set(0, 4.4, 4.8);
+    this.camera.lookAt(0, -0.1, 0.25);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setSize(w, h);
@@ -83,8 +87,8 @@ export class BattleSceneRenderer {
     this.sceneRoot = new THREE.Group();
     this.scene.add(this.sceneRoot);
 
-    this._ownGridGroup = this._createBoardGroup(-1.42, 'own', 0x65ddd6);
-    this._enemyGridGroup = this._createBoardGroup(1.42, 'enemy', 0xff7043);
+    this._ownGridGroup = this._createBoardGroup(-this._boardOffsetZ, 'own', 0x65ddd6);
+    this._enemyGridGroup = this._createBoardGroup(this._boardOffsetZ, 'enemy', 0xff7043);
 
     this._ownShipsGroup = new THREE.Group();
     this._ownMarkersGroup = new THREE.Group();
@@ -118,10 +122,10 @@ export class BattleSceneRenderer {
     }
   }
 
-  _createBoardGroup(offsetX, kind, accentHex) {
+  _createBoardGroup(offsetZ, kind, accentHex) {
     const THREE = this.THREE;
     const group = new THREE.Group();
-    group.position.set(offsetX, 0, 0);
+    group.position.set(0, 0, offsetZ);
 
     const boardSpan = 10 * this._step;
 
@@ -252,6 +256,16 @@ export class BattleSceneRenderer {
   renderState(view) {
     this._lastView = view;
     if (!this.THREE || !view) return;
+
+    // Вертикальная компоновка: ближнее поле (+Z) — атакуемое, дальнее (-Z) — атакующее
+    const isMyTurn = view.currentTurnPlayerId === view.selfPlayerId;
+    this._enemyTargetZ = isMyTurn ? this._boardOffsetZ : -this._boardOffsetZ;
+    this._ownTargetZ = isMyTurn ? -this._boardOffsetZ : this._boardOffsetZ;
+    if (!this._layoutInitialized && this._ownGridGroup && this._enemyGridGroup) {
+      this._ownGridGroup.position.set(0, 0, this._ownTargetZ);
+      this._enemyGridGroup.position.set(0, 0, this._enemyTargetZ);
+      this._layoutInitialized = true;
+    }
 
     this._applyGridColors(this._ownCells, view.ownBoardGrid);
     this._applyGridColors(this._enemyCells, view.trackingGrid);
@@ -388,19 +402,25 @@ export class BattleSceneRenderer {
     }
   }
 
-  playShotEffect(result) {
+  playShotEffect(result, view = this._lastView) {
     const THREE = this.THREE;
     if (!THREE || !result || !result.coord || !this._effectsGroup) return;
 
-    const targetX = 1.42 + result.coord.x * this._step - this._halfBoard;
-    const targetZ = result.coord.y * this._step - this._halfBoard;
+    // Если промах — ход уже перешёл к другому игроку; если попадание/потопление — ход остался у стрелявшего
+    const isMyTurnNow = view ? view.currentTurnPlayerId === view.selfPlayerId : true;
+    const shooterIsSelf = result.outcome === 'MISS' ? !isMyTurnNow : isMyTurnNow;
+    const fromZ = shooterIsSelf ? this._ownTargetZ : this._enemyTargetZ;
+    const toZ = shooterIsSelf ? this._enemyTargetZ : this._ownTargetZ;
 
-    // Снаряд летит со стороны своего флота в выбранную клетку по параболе
+    const targetX = result.coord.x * this._step - this._halfBoard;
+    const targetZ = toZ + result.coord.y * this._step - this._halfBoard;
+
+    // Снаряд летит со стороны атакующего поля в выбранную клетку атакуемого по параболе
     const shellGeom = new THREE.SphereGeometry(0.045, 10, 10);
     const shellMat = new THREE.MeshBasicMaterial({ color: 0xffe082 });
     const shell = new THREE.Mesh(shellGeom, shellMat);
 
-    const start = new THREE.Vector3(-1.42, 0.3, 0);
+    const start = new THREE.Vector3(0, 0.3, fromZ);
     const end = new THREE.Vector3(targetX, 0.06, targetZ);
     shell.position.copy(start);
     this._effectsGroup.add(shell);
@@ -415,6 +435,14 @@ export class BattleSceneRenderer {
   }
 
   _tickAnimations(t) {
+    // Плавная смена ближнего/дальнего поля при переходе хода
+    if (this._ownGridGroup) {
+      this._ownGridGroup.position.z += (this._ownTargetZ - this._ownGridGroup.position.z) * 0.14;
+    }
+    if (this._enemyGridGroup) {
+      this._enemyGridGroup.position.z += (this._enemyTargetZ - this._enemyGridGroup.position.z) * 0.14;
+    }
+
     // Плавная качка кораблей на воде
     for (const item of this._animatedShips) {
       item.mesh.position.y = item.baseY + Math.sin(t * 2.1 + item.phase) * 0.014;
@@ -446,8 +474,8 @@ export class BattleSceneRenderer {
     this.camera.fov = 46;
     this.camera.near = 0.1;
     this.camera.far = 100;
-    this.camera.position.set(0, 3.6, 4.1);
-    this.camera.lookAt(0, -0.1, 0);
+    this.camera.position.set(0, 4.4, 4.8);
+    this.camera.lookAt(0, -0.1, 0.25);
     this.camera.updateProjectionMatrix();
   }
 
