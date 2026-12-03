@@ -121,6 +121,7 @@ export class AppController {
       this.sessionClient?.setReady(nextReady);
     });
 
+    els.btnResetSurface?.addEventListener('click', () => this.arController.resetSurface());
     els.btnToggleAr?.addEventListener('click', () => this.toggleArMode());
     els.btnToggleRadar?.addEventListener('click', () => {
       els.radarDrawer?.classList.toggle('hidden');
@@ -414,9 +415,9 @@ export class AppController {
   }
 
   async toggleArMode() {
-    const target = this.arController.getMode() === ArMode.MARKER_AR
+    const target = this.arController.getMode() === ArMode.SURFACE_AR
       ? ArMode.PSEUDO_AR
-      : ArMode.MARKER_AR;
+      : ArMode.SURFACE_AR;
     try {
       await this.arController.switchMode(target);
     } catch {

@@ -572,7 +572,7 @@ body {
 
 .ar-video,
 .ar-canvas-container,
-.mindar-layer {
+.alva-points-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -591,8 +591,9 @@ body {
   cursor: crosshair;
 }
 
-.mindar-layer {
+.alva-points-canvas {
   z-index: 1;
+  pointer-events: none;
 }
 
 .ar-hud {

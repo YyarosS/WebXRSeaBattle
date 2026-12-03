@@ -433,6 +433,16 @@ export class BattleSceneRenderer {
     }
   }
 
+  resetCameraToDefault() {
+    if (!this.camera) return;
+    this.camera.fov = 46;
+    this.camera.near = 0.1;
+    this.camera.far = 100;
+    this.camera.position.set(0, 3.6, 4.1);
+    this.camera.lookAt(0, -0.1, 0);
+    this.camera.updateProjectionMatrix();
+  }
+
   resize(w, h) {
     if (!this.renderer || !this.camera || !w || !h) return;
     this.camera.aspect = w / h;
