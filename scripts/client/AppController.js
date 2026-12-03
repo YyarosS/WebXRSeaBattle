@@ -117,6 +117,21 @@ export class AppController {
     els.btnToggleRadar?.addEventListener('click', () => {
       els.radarDrawer?.classList.toggle('hidden');
     });
+    const syncScaleUi = (scale) => {
+      const pct = Math.round(scale * 100);
+      if (els.rangeArScale) els.rangeArScale.value = String(pct);
+      if (els.arScaleValue) els.arScaleValue.textContent = `${pct}%`;
+    };
+    els.btnScaleDown?.addEventListener('click', () => {
+      syncScaleUi(this.arController.adjustScale(-0.15));
+    });
+    els.btnScaleUp?.addEventListener('click', () => {
+      syncScaleUi(this.arController.adjustScale(0.15));
+    });
+    els.rangeArScale?.addEventListener('input', (e) => {
+      const pct = Number(e.target.value) || 100;
+      syncScaleUi(this.arController.setScale(pct / 100));
+    });
     els.btnBackMenu?.addEventListener('click', () => this.leaveSession());
     els.btnGameExit?.addEventListener('click', () => this.leaveSession());
     els.btnSummaryMenu?.addEventListener('click', () => this.leaveSession());
@@ -126,14 +141,39 @@ export class AppController {
       this.sessionClient?.requestRematch();
     });
 
-    // Разделяем вращение сцены (drag) и прицельный выстрел (tap/click) + 3D-прицел при наведении
+    // Разделяем вращение сцены (drag), щипок двумя пальцами (pinch-to-zoom) и прицельный выстрел (tap/click)
+    const activePointers = new Map();
     let dragStart = null;
     let totalDragDist = 0;
+    let lastPinchDist = null;
+
     els.arCanvasContainer?.addEventListener('pointerdown', (e) => {
-      dragStart = { x: e.clientX, y: e.clientY };
-      totalDragDist = 0;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePointers.size === 1) {
+        dragStart = { x: e.clientX, y: e.clientY };
+        totalDragDist = 0;
+        lastPinchDist = null;
+      } else if (activePointers.size === 2) {
+        dragStart = null;
+        totalDragDist = 999; // при щипке не стреляем
+        const pts = [...activePointers.values()];
+        lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      }
     });
     els.arCanvasContainer?.addEventListener('pointermove', (e) => {
+      if (activePointers.has(e.pointerId)) {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+      if (activePointers.size === 2) {
+        const pts = [...activePointers.values()];
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        if (lastPinchDist !== null) {
+          const delta = (dist - lastPinchDist) * 0.004;
+          syncScaleUi(this.arController.adjustScale(delta));
+        }
+        lastPinchDist = dist;
+        return;
+      }
       if (dragStart) {
         const dx = e.clientX - dragStart.x;
         const dy = e.clientY - dragStart.y;
@@ -146,20 +186,27 @@ export class AppController {
       }
       this._handleBoardHover(e.clientX, e.clientY);
     });
-    els.arCanvasContainer?.addEventListener('pointerup', (e) => {
-      const wasTap = dragStart && totalDragDist < 8;
-      dragStart = null;
+    const finishPointer = (e) => {
+      const wasTap = activePointers.size === 1 && dragStart && totalDragDist < 8;
+      activePointers.delete(e.pointerId);
+      if (activePointers.size < 2) lastPinchDist = null;
+      if (activePointers.size === 0) dragStart = null;
       if (wasTap) {
         this.handleBoardTap(e.clientX, e.clientY);
       }
+    };
+    els.arCanvasContainer?.addEventListener('pointerup', finishPointer);
+    els.arCanvasContainer?.addEventListener('pointercancel', (e) => {
+      activePointers.delete(e.pointerId);
+      if (activePointers.size === 0) dragStart = null;
+      lastPinchDist = null;
     });
     els.arCanvasContainer?.addEventListener('pointerleave', () => {
-      dragStart = null;
       this.sceneRenderer.setHoverCell(null);
     });
     els.arCanvasContainer?.addEventListener('wheel', (e) => {
-      if (this.arController.getMode() !== ArMode.PSEUDO_AR) return;
-      this.arController.pseudoTracker.handleGesture(0, 0, -Math.sign(e.deltaY) * 15);
+      const delta = -Math.sign(e.deltaY) * 0.08;
+      syncScaleUi(this.arController.adjustScale(delta));
     }, { passive: true });
   }
 

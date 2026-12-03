@@ -145,7 +145,12 @@
 
           <footer class="ar-hud__bottom">
             <span class="ar-legend ar-legend--own">Ваш флот</span>
-            <span class="ar-hint">Тап по правому 3D-полю — выстрел • Тяните — поворот • Колесо — масштаб</span>
+            <div class="ar-scale-controls" aria-label="Масштаб полей">
+              <button id="btn-scale-down" class="btn btn--tiny" type="button" title="Уменьшить поле">−</button>
+              <input id="range-ar-scale" class="ar-scale-slider" type="range" min="40" max="250" step="5" value="100" aria-label="Масштаб">
+              <span id="ar-scale-value" class="ar-scale-value">100%</span>
+              <button id="btn-scale-up" class="btn btn--tiny" type="button" title="Увеличить поле">+</button>
+            </div>
             <span class="ar-legend ar-legend--enemy">Поле соперника</span>
           </footer>
         </div>
