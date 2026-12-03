@@ -594,6 +594,8 @@ body {
 .xr8-canvas {
   z-index: 1;
   display: block;
+  width: 100% !important;
+  height: 100% !important;
   pointer-events: none;
 }
 
@@ -698,7 +700,29 @@ body {
 
 .game-header__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .ar-hud {
+    padding: 10px 10px;
+  }
+
+  .ar-hud__top,
+  .ar-hud__bottom {
+    gap: 6px;
+  }
+
+  .ar-badge,
+  .turn-banner {
+    font-size: 0.74rem;
+    padding: 5px 10px;
+  }
+
+  .ar-scale-slider {
+    width: 82px;
+  }
 }
 
 .ar-badge {

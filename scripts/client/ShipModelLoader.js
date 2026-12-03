@@ -4,7 +4,6 @@ const MODEL_PATHS = {
   1: './Models/LP_Models/ship_1cell.glb',
   2: './Models/LP_Models/ship_2cell.glb',
   3: './Models/LP_Models/ship_3cell.glb',
-  4: './Models/LP_Models/ship_4cell.glb',
 };
 
 export class ShipModelLoader {
