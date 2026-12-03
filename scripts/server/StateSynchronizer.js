@@ -1,0 +1,72 @@
+import { MessageType } from './enums.js';
+import { ProtocolMessage } from './ProtocolMessage.js';
+
+export class StateSynchronizer {
+  constructor(transport, sessionCode = '') {
+    this.stateVersion = 0;
+    this.transport = transport;
+    this.sessionCode = sessionCode;
+    this._localListeners = new Map(); // playerId -> { onState, onSummary }
+  }
+
+  setSessionCode(code) {
+    this.sessionCode = code;
+  }
+
+  registerLocalListener(playerId, handlers) {
+    this._localListeners.set(playerId, handlers);
+  }
+
+  nextVersion() {
+    this.stateVersion += 1;
+    return this.stateVersion;
+  }
+
+  broadcastState(engine, policy, peers, lastShotResult = null) {
+    const version = this.nextVersion();
+    for (const playerId of engine.players.keys()) {
+      const view = policy.buildPlayerView(engine, playerId, version, lastShotResult);
+      if (!view) continue;
+
+      const local = this._localListeners.get(playerId);
+      if (local && local.onState) {
+        local.onState(view);
+      }
+
+      const peerId = peers.get(playerId);
+      if (peerId) {
+        this.sendSnapshot(peerId, view);
+      }
+    }
+  }
+
+  sendSnapshot(peerId, view) {
+    const msg = new ProtocolMessage({
+      type: MessageType.STATE_SNAPSHOT,
+      sessionCode: this.sessionCode,
+      senderId: 'host',
+      stateVersion: view.stateVersion,
+      payload: { view },
+    });
+    this.transport.send(peerId, msg);
+  }
+
+  sendMatchSummary(peerId, summary, localPlayerId = null) {
+    if (localPlayerId) {
+      const local = this._localListeners.get(localPlayerId);
+      if (local && local.onSummary) {
+        local.onSummary(summary);
+      }
+    }
+    if (peerId) {
+      const msg = new ProtocolMessage({
+        type: MessageType.MATCH_FINISHED,
+        sessionCode: this.sessionCode,
+        senderId: 'host',
+        stateVersion: this.stateVersion,
+        payload: { summary },
+      });
+      this.transport.send(peerId, msg);
+    }
+  }
+}

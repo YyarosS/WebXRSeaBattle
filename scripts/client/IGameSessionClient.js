@@ -1,0 +1,159 @@
+import { MessageType } from '../server/enums.js';
+import { SessionCode } from '../server/SessionCode.js';
+import { ProtocolMessage } from '../server/ProtocolMessage.js';
+import { BattleHistoryRecord } from '../server/MatchSummary.js';
+
+export class IGameSessionClient {
+  async connect(_code, _nick) { throw new Error('Not implemented'); }
+  submitFleet(_ships) { throw new Error('Not implemented'); }
+  setReady(_ready) { throw new Error('Not implemented'); }
+  fireShot(_coord) { throw new Error('Not implemented'); }
+  requestRematch() { throw new Error('Not implemented'); }
+  onStateUpdate(_cb) { throw new Error('Not implemented'); }
+  onMatchFinished(_cb) { throw new Error('Not implemented'); }
+  disconnect() { throw new Error('Not implemented'); }
+}
+
+/**
+ * Локальный адаптер клиента для игрока-хоста (прямой вызов HostGameSession без сети).
+ */
+export class LocalHostClientAdapter extends IGameSessionClient {
+  constructor(hostSession, localPlayerId = 'host') {
+    super();
+    this.hostSession = hostSession;
+    this.localPlayerId = localPlayerId;
+    this._stateListeners = [];
+    this._finishListeners = [];
+  }
+
+  async connect(_code, nick) {
+    this.hostSession.synchronizer.registerLocalListener(this.localPlayerId, {
+      onState: (view) => this._stateListeners.forEach((cb) => cb(view)),
+      onSummary: (summary) => this._finishListeners.forEach((cb) => cb(summary)),
+    });
+    return this.hostSession.createSession(nick);
+  }
+
+  submitFleet(ships) {
+    return this.hostSession.handleFleetSubmit(this.localPlayerId, ships);
+  }
+
+  setReady(ready) {
+    return this.hostSession.handleReadyToggle(this.localPlayerId, ready);
+  }
+
+  fireShot(coord) {
+    return this.hostSession.handleShotCommand(this.localPlayerId, coord);
+  }
+
+  requestRematch() {
+    this.hostSession.handleRematchRequest(this.localPlayerId);
+  }
+
+  onStateUpdate(cb) {
+    this._stateListeners.push(cb);
+  }
+
+  onMatchFinished(cb) {
+    this._finishListeners.push(cb);
+  }
+
+  disconnect() {
+    this.hostSession.closeSession();
+  }
+}
+
+/**
+ * Сетевой клиент игрока-гостя поверх IPeerTransport (PeerJS / BroadcastChannel).
+ */
+export class PeerSessionClient extends IGameSessionClient {
+  constructor(transport, historyRepo = null) {
+    super();
+    this.transport = transport;
+    this.historyRepo = historyRepo;
+    this.hostPeerId = '';
+    this.sessionCode = '';
+    this._stateListeners = [];
+    this._finishListeners = [];
+    this._lastStateVersion = 0;
+
+    this.transport.onMessage((_peerId, msg) => this._handleMessage(msg));
+  }
+
+  async connect(code, nick) {
+    const sessionCode = code instanceof SessionCode ? code : new SessionCode(code);
+    this.sessionCode = sessionCode.value;
+    this.hostPeerId = sessionCode.toPeerId();
+    this._lastStateVersion = 0;
+
+    await this.transport.connect(this.hostPeerId);
+    this._send(MessageType.JOIN_REQUEST, { nickname: nick });
+  }
+
+  _send(type, payload = {}) {
+    const msg = new ProtocolMessage({
+      type,
+      sessionCode: this.sessionCode,
+      senderId: 'guest',
+      stateVersion: this._lastStateVersion,
+      payload,
+    });
+    this.transport.send(this.hostPeerId, msg);
+  }
+
+  async _handleMessage(msg) {
+    if (!msg || !msg.type) return;
+    if (msg.type === MessageType.STATE_SNAPSHOT && msg.payload?.view) {
+      const view = msg.payload.view;
+      if (view.stateVersion >= this._lastStateVersion) {
+        this._lastStateVersion = view.stateVersion;
+        this._stateListeners.forEach((cb) => cb(view));
+      }
+    } else if (msg.type === MessageType.MATCH_FINISHED && msg.payload?.summary) {
+      const summary = msg.payload.summary;
+      if (this.historyRepo) {
+        const today = new Date().toISOString().slice(0, 10);
+        await this.historyRepo.appendRecord(new BattleHistoryRecord({
+          opponentNickname: summary.opponentNickname,
+          result: summary.outcome,
+          battleDate: today,
+          startedAt: summary.startedAt,
+          finishedAt: summary.finishedAt,
+          totalShots: summary.localStats?.totalShots || 0,
+          accuracyPercent: summary.localStats?.accuracyPercent || 0,
+        }));
+      }
+      this._finishListeners.forEach((cb) => cb(summary));
+    }
+  }
+
+  submitFleet(ships) {
+    const serialized = ships.map((s) => (typeof s.toJSON === 'function' ? s.toJSON() : s));
+    this._send(MessageType.FLEET_SUBMIT, { ships: serialized });
+  }
+
+  setReady(ready) {
+    this._send(MessageType.PLAYER_READY, { ready: Boolean(ready) });
+  }
+
+  fireShot(coord) {
+    this._send(MessageType.SHOT_COMMAND, { coord: { x: coord.x, y: coord.y } });
+  }
+
+  requestRematch() {
+    this._send(MessageType.REMATCH_REQUEST);
+  }
+
+  onStateUpdate(cb) {
+    this._stateListeners.push(cb);
+  }
+
+  onMatchFinished(cb) {
+    this._finishListeners.push(cb);
+  }
+
+  disconnect() {
+    this._send(MessageType.PLAYER_LEFT);
+    this.transport.close();
+  }
+}

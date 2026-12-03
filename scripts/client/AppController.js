@@ -1,0 +1,294 @@
+import { GamePhase, Orientation } from '../game/enums.js';
+import { Coordinate } from '../game/Coordinate.js';
+import { Ship } from '../game/Ship.js';
+import { Board } from '../game/Board.js';
+import { FleetRules } from '../game/FleetRules.js';
+import { PeerJsTransport, BroadcastChannelTransport } from '../server/IPeerTransport.js';
+import { LocalFileHistoryRepository } from '../server/BattleHistoryRepository.js';
+import { HostGameSession } from '../server/HostGameSession.js';
+import { LocalHostClientAdapter, PeerSessionClient } from './IGameSessionClient.js';
+import { ArMode, ArModeController } from './ArTracking.js';
+import { BattleSceneRenderer } from './BattleSceneRenderer.js';
+import { GridRaycaster } from './GridRaycaster.js';
+import { HudView } from './HudView.js';
+
+const SHIP_QUEUE = [4, 3, 3, 2, 2, 2, 1, 1, 1, 1];
+
+export class AppController {
+  constructor({ THREE = null, GLTFLoader = null, doc = document } = {}) {
+    this.sessionClient = null;
+    this.arController = new ArModeController();
+    this.sceneRenderer = new BattleSceneRenderer(THREE, GLTFLoader);
+    this.raycaster = new GridRaycaster(THREE);
+    this.hudView = new HudView(doc);
+    this.historyRepo = new LocalFileHistoryRepository();
+    this.currentView = null;
+
+    this._rules = new FleetRules();
+    this._draftBoard = new Board(this._rules.boardSize);
+    this._placementOrientation = Orientation.HORIZONTAL;
+    this._sessionCode = '';
+    this._arInitialized = false;
+  }
+
+  async init() {
+    this._bindUiEvents();
+    this.arController.onTrackingChange((mode, ok) => {
+      this.hudView.showArStatusBadge(mode, ok);
+    });
+
+    const params = new URLSearchParams(window.location.search);
+    const joinCode = params.get('code');
+    if (joinCode && this.hudView.els.inputSessionCode) {
+      this.hudView.els.inputSessionCode.value = joinCode.toUpperCase();
+      this.hudView.els.joinPanel?.classList.remove('hidden');
+    }
+
+    this.hudView.setScreen('menu');
+  }
+
+  _getNickname() {
+    const raw = this.hudView.els.nicknameInput?.value.trim();
+    return raw || 'Капитан';
+  }
+
+  _createTransport() {
+    const useLocal = Boolean(this.hudView.els.transportToggle?.checked) || typeof window.Peer === 'undefined';
+    return useLocal ? new BroadcastChannelTransport() : new PeerJsTransport();
+  }
+
+  _bindUiEvents() {
+    const { els } = this.hudView;
+
+    els.btnCreateRoom?.addEventListener('click', () => {
+      this.startAsHost(this._getNickname()).catch((err) => this.hudView.showError(err.message));
+    });
+
+    els.btnShowJoin?.addEventListener('click', () => {
+      els.joinPanel?.classList.toggle('hidden');
+      this.hudView.showError('');
+      els.inputSessionCode?.focus();
+    });
+
+    els.joinPanel?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const code = els.inputSessionCode?.value.trim().toUpperCase();
+      if (!code) {
+        this.hudView.showError('Введите код сессии.');
+        return;
+      }
+      this.joinAsGuest(code, this._getNickname()).catch((err) => this.hudView.showError(err.message));
+    });
+
+    els.btnOpenHistory?.addEventListener('click', () => this.openHistoryScreen());
+    els.btnCloseHistory?.addEventListener('click', () => this.hudView.hideHistory());
+    els.btnExportHistory?.addEventListener('click', () => this.historyRepo.exportJsonFile());
+    els.inputImportHistory?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const records = await this.historyRepo.importJsonFile(file);
+      this.hudView.renderHistory(records);
+    });
+
+    els.btnAutoPlace?.addEventListener('click', () => this._autoPlaceDraft());
+    els.btnRotateShip?.addEventListener('click', () => {
+      this._placementOrientation =
+        this._placementOrientation === Orientation.HORIZONTAL ? Orientation.VERTICAL : Orientation.HORIZONTAL;
+      this._renderDraftPlacement();
+    });
+    els.btnClearBoard?.addEventListener('click', () => {
+      this._draftBoard.clear();
+      this._renderDraftPlacement();
+    });
+
+    els.btnReady?.addEventListener('click', () => {
+      if (!this._rules.validateFleet(this._draftBoard.ships)) {
+        this._autoPlaceDraft();
+      }
+      this.sessionClient?.submitFleet(this._draftBoard.ships);
+      const nextReady = !this.currentView?.selfReady;
+      this.sessionClient?.setReady(nextReady);
+    });
+
+    els.btnToggleAr?.addEventListener('click', () => this.toggleArMode());
+    els.btnBackMenu?.addEventListener('click', () => this.leaveSession());
+    els.btnGameExit?.addEventListener('click', () => this.leaveSession());
+    els.btnSummaryMenu?.addEventListener('click', () => this.leaveSession());
+    els.btnRematch?.addEventListener('click', () => {
+      this.hudView.hideMatchSummary();
+      this._draftBoard.clear();
+      this.sessionClient?.requestRematch();
+    });
+
+    els.arCanvasContainer?.addEventListener('click', (e) => {
+      this.handleBoardTap(e.clientX, e.clientY);
+    });
+
+    // Жесты поворота/масштаба для псевдо-AR
+    let dragStart = null;
+    els.arCanvasContainer?.addEventListener('pointerdown', (e) => {
+      dragStart = { x: e.clientX, y: e.clientY };
+    });
+    els.arCanvasContainer?.addEventListener('pointermove', (e) => {
+      if (!dragStart || this.arController.getMode() !== ArMode.PSEUDO_AR) return;
+      const dx = e.clientX - dragStart.x;
+      const dy = e.clientY - dragStart.y;
+      dragStart = { x: e.clientX, y: e.clientY };
+      this.arController.pseudoTracker.handleGesture(dx, dy, 0);
+    });
+    els.arCanvasContainer?.addEventListener('pointerup', () => { dragStart = null; });
+    els.arCanvasContainer?.addEventListener('wheel', (e) => {
+      if (this.arController.getMode() !== ArMode.PSEUDO_AR) return;
+      this.arController.pseudoTracker.handleGesture(0, 0, -Math.sign(e.deltaY) * 15);
+    }, { passive: true });
+  }
+
+  _attachClientCallbacks() {
+    this.sessionClient.onStateUpdate((view) => this._onStateUpdate(view));
+    this.sessionClient.onMatchFinished((summary) => {
+      this.hudView.renderMatchSummary(summary);
+    });
+  }
+
+  async startAsHost(nickname) {
+    this.hudView.showError('');
+    const transport = this._createTransport();
+    const hostSession = new HostGameSession({ transport, historyRepo: this.historyRepo });
+    this.sessionClient = new LocalHostClientAdapter(hostSession);
+    this._attachClientCallbacks();
+
+    const codeObj = await this.sessionClient.connect('', nickname);
+    this._sessionCode = codeObj.value;
+    this._draftBoard.clear();
+    this._autoPlaceDraft();
+    this.hudView.setScreen('placement');
+    this._renderDraftPlacement();
+  }
+
+  async joinAsGuest(code, nickname) {
+    this.hudView.showError('');
+    const transport = this._createTransport();
+    this.sessionClient = new PeerSessionClient(transport, this.historyRepo);
+    this._attachClientCallbacks();
+
+    this._sessionCode = code.toUpperCase();
+    await this.sessionClient.connect(this._sessionCode, nickname);
+    this._draftBoard.clear();
+    this._autoPlaceDraft();
+    this.hudView.setScreen('placement');
+    this._renderDraftPlacement();
+  }
+
+  _autoPlaceDraft() {
+    this._rules.generateRandomPlacement(this._draftBoard);
+    this._renderDraftPlacement();
+    if (this.sessionClient) {
+      this.sessionClient.submitFleet(this._draftBoard.ships);
+    }
+  }
+
+  _handlePlacementCellClick(x, y) {
+    const nextSize = SHIP_QUEUE[this._draftBoard.ships.length];
+    if (!nextSize) return;
+    const ship = new Ship(`ship-${this._draftBoard.ships.length + 1}`, nextSize, new Coordinate(x, y), this._placementOrientation);
+    if (this._draftBoard.placeShip(ship, ship.origin, this._placementOrientation)) {
+      this._renderDraftPlacement();
+      if (this._rules.validateFleet(this._draftBoard.ships)) {
+        this.sessionClient?.submitFleet(this._draftBoard.ships);
+      }
+    }
+  }
+
+  _renderDraftPlacement() {
+    const remaining = SHIP_QUEUE.length - this._draftBoard.ships.length;
+    const nextSize = SHIP_QUEUE[this._draftBoard.ships.length];
+    const dirLabel = this._placementOrientation === Orientation.HORIZONTAL ? 'горизонтально' : 'вертикально';
+    const hint = remaining > 0
+      ? `Поставьте ${nextSize}-палубный корабль (${dirLabel}), осталось: ${remaining}`
+      : 'Все 10 кораблей расставлены — нажмите «Готов»';
+    const grid = this._draftBoard.grid.map((row) => row.map((c) => c.state));
+    this.hudView.renderPlacementHud(
+      Boolean(this.currentView?.selfReady),
+      Boolean(this.currentView?.opponentReady),
+      grid,
+      (x, y) => this._handlePlacementCellClick(x, y),
+      hint,
+    );
+  }
+
+  async _ensureArStarted() {
+    if (this._arInitialized) return;
+    this._arInitialized = true;
+    const { arCanvasContainer, arVideo } = this.hudView.els;
+    this.sceneRenderer.init(arCanvasContainer);
+    await this.arController.initAuto(arVideo, this.sceneRenderer.getSceneRoot());
+  }
+
+  async _onStateUpdate(view) {
+    this.currentView = view;
+    this.hudView.renderLobby(this._sessionCode, {
+      joined: view.opponentJoined,
+      ready: view.opponentReady,
+      nickname: view.opponentNickname,
+    });
+
+    if (view.phase === GamePhase.PLACEMENT) {
+      this.hudView.setScreen('placement');
+      this._renderDraftPlacement();
+    } else if (view.phase === GamePhase.BATTLE || view.phase === GamePhase.FINISHED) {
+      this.hudView.setScreen('game');
+      await this._ensureArStarted();
+      this.sceneRenderer.renderState(view);
+      if (view.lastShotResult) {
+        this.sceneRenderer.playShotEffect(view.lastShotResult);
+      }
+      this.hudView.renderBattleHud(view, (x, y) => {
+        this.sessionClient?.fireShot(new Coordinate(x, y));
+      });
+    }
+  }
+
+  handleBoardTap(screenX, screenY) {
+    if (!this.currentView || this.currentView.phase !== GamePhase.BATTLE) return;
+    if (this.currentView.currentTurnPlayerId !== this.currentView.selfPlayerId) return;
+    const container = this.hudView.els.arCanvasContainer;
+    if (!container || !this.sceneRenderer.camera) return;
+
+    const coord = this.raycaster.pickCell(
+      screenX,
+      screenY,
+      this.sceneRenderer.camera,
+      this.sceneRenderer.getEnemyGridMeshes(),
+      container.getBoundingClientRect(),
+    );
+    if (coord) {
+      this.sessionClient?.fireShot(coord);
+    }
+  }
+
+  async toggleArMode() {
+    const target = this.arController.getMode() === ArMode.MARKER_AR
+      ? ArMode.PSEUDO_AR
+      : ArMode.MARKER_AR;
+    try {
+      await this.arController.switchMode(target);
+    } catch {
+      await this.arController.fallbackToPseudoAr();
+    }
+  }
+
+  async openHistoryScreen() {
+    const records = await this.historyRepo.loadAll();
+    this.hudView.renderHistory(records);
+  }
+
+  leaveSession() {
+    this.sessionClient?.disconnect();
+    this.sessionClient = null;
+    this.currentView = null;
+    this._sessionCode = '';
+    this._draftBoard.clear();
+    this.hudView.hideMatchSummary();
+    this.hudView.setScreen('menu');
+  }
+}
