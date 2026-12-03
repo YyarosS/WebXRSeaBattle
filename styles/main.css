@@ -572,7 +572,7 @@ body {
 
 .ar-video,
 .ar-canvas-container,
-.alva-points-canvas {
+.xr8-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -591,8 +591,9 @@ body {
   cursor: crosshair;
 }
 
-.alva-points-canvas {
+.xr8-canvas {
   z-index: 1;
+  display: block;
   pointer-events: none;
 }
 

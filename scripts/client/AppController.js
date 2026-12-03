@@ -36,8 +36,8 @@ export class AppController {
 
   async init() {
     this._bindUiEvents();
-    this.arController.onTrackingChange((mode, ok) => {
-      this.hudView.showArStatusBadge(mode, ok);
+    this.arController.onTrackingChange((mode, ok, errorMsg) => {
+      this.hudView.showArStatusBadge(mode, ok, errorMsg);
     });
 
     const params = new URLSearchParams(window.location.search);
@@ -420,7 +420,8 @@ export class AppController {
       : ArMode.SURFACE_AR;
     try {
       await this.arController.switchMode(target);
-    } catch {
+    } catch (err) {
+      this.arController.lastError = err?.message || 'SLAM недоступен';
       await this.arController.fallbackToPseudoAr();
     }
   }
