@@ -57,7 +57,34 @@ body {
 }
 
 /* Главное меню */
+.menu-layout {
+  width: 100%;
+  max-width: 720px;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: 20px;
+}
+
+.menu-logo-panel {
+  flex: 0 0 240px;
+  width: 240px;
+  padding: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 42%, rgba(101, 221, 214, 0.16), rgba(46, 24, 70, 0.7) 75%);
+}
+
+.menu-logo-svg {
+  width: 100%;
+  height: 100%;
+  max-height: 360px;
+  display: block;
+}
+
 .menu-card {
+  flex: 1 1 auto;
   max-width: 440px;
   display: flex;
   flex-direction: column;
@@ -226,7 +253,15 @@ body {
   max-width: 820px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 18px;
+}
+
+.placement-opponent {
+  width: 100%;
+}
+
+.placement-opponent[data-state="empty"] .battle-player__avatar {
+  opacity: 0.45;
 }
 
 .placement-header {
@@ -262,144 +297,99 @@ body {
   display: grid;
   grid-template-columns: 1fr 220px;
   gap: 20px;
+  align-items: start;
 }
 
-.stage-placeholder {
-  min-height: 280px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  padding: 24px;
-  border-radius: var(--radius-md);
-  background-color: rgba(46, 24, 70, 0.55);
-  border: 1px dashed rgba(101, 221, 214, 0.4);
-}
-
-.stage-placeholder h2 {
-  margin: 0;
-  font-size: 1.6rem;
-  color: var(--color-light);
-}
-
-/* Окно соперника */
-.opponent-card {
+/* Док экземпляров кораблей для перетаскивания */
+.ship-dock-panel {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 18px;
+  padding: 14px;
   border-radius: var(--radius-md);
-  background-color: rgba(46, 24, 70, 0.55);
-  border: 1px solid rgba(218, 255, 244, 0.2);
+  background-color: rgba(46, 24, 70, 0.58);
+  border: 1px solid rgba(101, 221, 214, 0.3);
+}
+
+.ship-dock-panel__title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: rgba(218, 255, 244, 0.82);
   text-align: center;
-  transition: border-color var(--transition), background-color var(--transition);
 }
 
-.opponent-card__title {
-  font-size: 0.9rem;
-  font-weight: 600;
-  color: rgba(218, 255, 244, 0.8);
-}
-
-.opponent-slot {
-  flex: 1;
+.ship-dock {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  gap: 10px;
   align-items: center;
-  justify-content: center;
-  gap: 14px;
-  padding: 16px 10px;
-  border-radius: var(--radius-md);
-  border: 1px dashed rgba(218, 255, 244, 0.25);
-  transition: border-color var(--transition), background-color var(--transition);
+  justify-content: flex-start;
+  min-height: 120px;
 }
 
-.opponent-avatar {
-  position: relative;
-  width: 68px;
-  height: 68px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background-color: rgba(65, 99, 127, 0.35);
-  color: var(--color-light);
-  transition: background-color var(--transition), color var(--transition), box-shadow var(--transition);
-}
-
-.icon-person {
-  width: 42px;
-  height: 42px;
-}
-
-.ready-badge {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background-color: var(--color-accent);
-  color: var(--color-bg);
+.ship-dock__empty {
+  width: 100%;
+  margin: 16px 0;
+  text-align: center;
   font-size: 0.85rem;
-  font-weight: 700;
-  opacity: 0;
-  transform: scale(0.6);
-  transition: opacity var(--transition), transform var(--transition);
-}
-
-.opponent-status {
-  margin: 0;
-  font-size: 0.9rem;
-  color: rgba(218, 255, 244, 0.75);
-}
-
-/* Состояния окна соперника */
-.opponent-card[data-state="empty"] .opponent-avatar {
-  opacity: 0;
-  transform: scale(0.85);
-}
-
-.opponent-card[data-state="joined"] .opponent-slot {
-  border-style: solid;
-  border-color: rgba(101, 221, 214, 0.45);
-}
-
-.opponent-card[data-state="joined"] .opponent-avatar {
-  opacity: 1;
-  background-color: var(--color-surface);
-  color: var(--color-light);
-}
-
-.opponent-card[data-state="ready"] {
-  border-color: var(--color-accent);
-}
-
-.opponent-card[data-state="ready"] .opponent-slot {
-  border-style: solid;
-  border-color: var(--color-accent);
-  background-color: rgba(101, 221, 214, 0.1);
-}
-
-.opponent-card[data-state="ready"] .opponent-avatar {
-  opacity: 1;
-  background-color: var(--color-accent);
-  color: var(--color-bg);
-  box-shadow: 0 0 18px rgba(101, 221, 214, 0.45);
-}
-
-.opponent-card[data-state="ready"] .ready-badge {
-  opacity: 1;
-  transform: scale(1);
-  background-color: var(--color-light);
-}
-
-.opponent-card[data-state="ready"] .opponent-status {
   color: var(--color-accent);
-  font-weight: 600;
+}
+
+.dock-ship {
+  display: inline-flex;
+  flex-direction: row;
+  gap: 3px;
+  padding: 5px;
+  border-radius: 8px;
+  background-color: rgba(11, 24, 43, 0.75);
+  border: 1px solid rgba(101, 221, 214, 0.55);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.dock-ship:hover:not(.dock-ship--disabled) {
+  border-color: var(--color-light);
+  box-shadow: 0 0 12px rgba(101, 221, 214, 0.35);
+  transform: translateY(-1px);
+}
+
+.dock-ship:active:not(.dock-ship--disabled) {
+  cursor: grabbing;
+}
+
+.dock-ship--disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.dock-ship__cell {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  background-color: var(--color-accent);
+  border: 1px solid rgba(218, 255, 244, 0.6);
+  display: block;
+}
+
+.ship-drag-ghost {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  display: inline-flex;
+  flex-direction: row;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 8px;
+  background-color: rgba(11, 24, 43, 0.86);
+  border: 1.5px solid var(--color-light);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+  transform: translate(-15px, -15px);
+}
+
+.ship-drag-ghost--vertical {
+  flex-direction: column;
 }
 
 .placement-footer {
@@ -409,43 +399,33 @@ body {
   gap: 16px;
 }
 
-.demo-controls {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding-top: 12px;
-  width: 100%;
-  border-top: 1px solid rgba(218, 255, 244, 0.14);
-}
+@media (max-width: 680px) {
+  .menu-layout {
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+  }
 
-.demo-controls__label {
-  font-size: 0.8rem;
-  color: rgba(218, 255, 244, 0.65);
-}
+  .menu-logo-panel {
+    flex: none;
+    width: 100%;
+    max-width: 440px;
+    padding: 12px;
+  }
 
-/* Экран игры */
-.game-card {
-  max-width: 720px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 24px;
-}
-
-.stage-placeholder--game {
-  width: 100%;
-  min-height: 320px;
+  .menu-logo-svg {
+    max-height: 150px;
+  }
 }
 
 @media (max-width: 640px) {
   .card {
-    padding: 22px;
+    padding: 18px;
   }
 
   .placement-body {
     grid-template-columns: 1fr;
+    gap: 14px;
   }
 
   .join-panel__row {
@@ -453,8 +433,7 @@ body {
   }
 }
 
-
-/* Поле ввода ника и переключатель локального режима */
+/* Поле ввода ника */
 .field-group {
   display: flex;
   flex-direction: column;
@@ -465,16 +444,6 @@ body {
 .input--plain {
   text-transform: none;
   letter-spacing: normal;
-}
-
-.transport-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  font-size: 0.85rem;
-  color: rgba(218, 255, 244, 0.8);
-  cursor: pointer;
 }
 
 /* Интерактивная сетка 10x10 */
@@ -509,6 +478,8 @@ body {
   border-radius: var(--radius-md);
   background-color: rgba(46, 24, 70, 0.72);
   border: 1px solid rgba(101, 221, 214, 0.35);
+  touch-action: none;
+  user-select: none;
 }
 
 .board-grid--compact {
@@ -522,17 +493,30 @@ body {
   border: 1px solid rgba(101, 221, 214, 0.25);
   border-radius: 4px;
   background-color: rgba(65, 99, 127, 0.45);
-  cursor: pointer;
-  transition: background-color 0.15s ease, transform 0.1s ease;
+  cursor: default;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
 }
 
-.grid-cell:hover:not(:disabled) {
-  border-color: var(--color-accent);
-  transform: scale(1.04);
+.grid-cell--draggable {
+  cursor: grab;
+}
+
+.grid-cell--draggable:active {
+  cursor: grabbing;
 }
 
 .grid-cell[data-state="ship"] {
   background-color: var(--color-accent);
+}
+
+.grid-cell--preview-valid {
+  background-color: rgba(101, 221, 214, 0.65) !important;
+  border-color: var(--color-light) !important;
+}
+
+.grid-cell--preview-invalid {
+  background-color: rgba(255, 82, 82, 0.65) !important;
+  border-color: #ff8a80 !important;
 }
 
 .grid-cell[data-state="miss"] {

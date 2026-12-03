@@ -35,6 +35,8 @@ export class AppController {
     this._draftBoard = new Board(this._rules.boardSize);
     this._placementOrientation = Orientation.HORIZONTAL;
     this._sessionCode = '';
+    this._dragState = null;
+    this._shipCounter = 0;
     this._sceneInitialized = false;
     this._sceneInitPromise = null;
     this._arInitialized = false;
@@ -64,7 +66,8 @@ export class AppController {
   }
 
   _createTransport() {
-    if (this.hudView.els.transportToggle?.checked) {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('local') === '1' || params.get('local') === 'true') {
       return new BroadcastChannelTransport();
     }
     if (typeof window.mqtt !== 'undefined') {
@@ -109,25 +112,46 @@ export class AppController {
       this.hudView.renderHistory(records);
     });
 
-    els.btnAutoPlace?.addEventListener('click', () => this._autoPlaceDraft());
+    els.btnAutoPlace?.addEventListener('click', () => {
+      if (this.currentView?.selfReady) return;
+      this._autoPlaceDraft();
+    });
     els.btnRotateShip?.addEventListener('click', () => {
+      if (this.currentView?.selfReady) return;
       this._placementOrientation =
         this._placementOrientation === Orientation.HORIZONTAL ? Orientation.VERTICAL : Orientation.HORIZONTAL;
       this._renderDraftPlacement();
     });
     els.btnClearBoard?.addEventListener('click', () => {
+      if (this.currentView?.selfReady) return;
       this._draftBoard.clear();
       this._renderDraftPlacement();
     });
 
     els.btnReady?.addEventListener('click', () => {
-      requestMotionPermissions();
       if (!this._rules.validateFleet(this._draftBoard.ships)) {
-        this._autoPlaceDraft();
+        return;
       }
-      this.sessionClient?.submitFleet(this._draftBoard.ships);
+      requestMotionPermissions();
       const nextReady = !this.currentView?.selfReady;
+      if (nextReady) {
+        this.sessionClient?.submitFleet(this._draftBoard.ships);
+      }
       this.sessionClient?.setReady(nextReady);
+    });
+
+    // Глобальные обработчики перетаскивания кораблей (мышь и тач)
+    window.addEventListener('pointermove', (e) => this._onShipDragMove(e));
+    window.addEventListener('pointerup', (e) => this._onShipDragEnd(e));
+    window.addEventListener('pointercancel', () => this._cancelShipDrag());
+    window.addEventListener('keydown', (e) => {
+      if ((e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') && this._dragState) {
+        this._dragState.orientation =
+          this._dragState.orientation === Orientation.HORIZONTAL ? Orientation.VERTICAL : Orientation.HORIZONTAL;
+        this._placementOrientation = this._dragState.orientation;
+        this._updateDragGhostOrientation();
+        this._updateDragPreview(this._dragState.lastX, this._dragState.lastY);
+      }
     });
 
     els.btnResetSurface?.addEventListener('click', () => this.arController.resetSurface());
@@ -257,8 +281,12 @@ export class AppController {
 
       const codeObj = await this.sessionClient.connect('', nickname);
       this._sessionCode = codeObj.value;
+      this.hudView.renderLobby(this._sessionCode, {
+        joined: Boolean(this.currentView?.opponentJoined),
+        ready: Boolean(this.currentView?.opponentReady),
+        nickname: this.currentView?.opponentNickname || '',
+      });
       this._draftBoard.clear();
-      this._autoPlaceDraft();
       this.hudView.setScreen('placement');
       this._renderDraftPlacement();
       this._setMenuBusy(false, '');
@@ -278,7 +306,6 @@ export class AppController {
       this._sessionCode = code.toUpperCase();
       await this.sessionClient.connect(this._sessionCode, nickname);
       this._draftBoard.clear();
-      this._autoPlaceDraft();
       this.hudView.setScreen('placement');
       this._renderDraftPlacement();
       this._setMenuBusy(false, '');
@@ -296,33 +323,237 @@ export class AppController {
     }
   }
 
-  _handlePlacementCellClick(x, y) {
-    const nextSize = SHIP_QUEUE[this._draftBoard.ships.length];
-    if (!nextSize) return;
-    const ship = new Ship(`ship-${this._draftBoard.ships.length + 1}`, nextSize, new Coordinate(x, y), this._placementOrientation);
-    if (this._draftBoard.placeShip(ship, ship.origin, this._placementOrientation)) {
-      this._renderDraftPlacement();
-      if (this._rules.validateFleet(this._draftBoard.ships)) {
-        this.sessionClient?.submitFleet(this._draftBoard.ships);
+  _getRemainingShips() {
+    const placedCounts = new Map();
+    for (const s of this._draftBoard.ships) {
+      placedCounts.set(s.size, (placedCounts.get(s.size) || 0) + 1);
+    }
+    const remaining = [];
+    for (const size of SHIP_QUEUE) {
+      const count = placedCounts.get(size) || 0;
+      if (count > 0) {
+        placedCounts.set(size, count - 1);
+      } else {
+        remaining.push(size);
       }
+    }
+    return remaining;
+  }
+
+  _startShipDrag(e, { source, size, orientation, originalShip = null }) {
+    if (this.currentView?.selfReady) return;
+    if (e.button !== undefined && e.button !== 0) return;
+    e.preventDefault();
+
+    const ghost = document.createElement('div');
+    ghost.className = 'ship-drag-ghost';
+    for (let i = 0; i < size; i += 1) {
+      const seg = document.createElement('span');
+      seg.className = 'dock-ship__cell';
+      ghost.appendChild(seg);
+    }
+    document.body.appendChild(ghost);
+
+    this._dragState = {
+      pointerId: e.pointerId,
+      source,
+      size,
+      orientation,
+      originalShip,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
+      moved: false,
+      ghost,
+    };
+    this._updateDragGhostOrientation();
+    this._positionDragGhost(e.clientX, e.clientY);
+    this._updateDragPreview(e.clientX, e.clientY);
+  }
+
+  _updateDragGhostOrientation() {
+    if (!this._dragState?.ghost) return;
+    this._dragState.ghost.classList.toggle(
+      'ship-drag-ghost--vertical',
+      this._dragState.orientation === Orientation.VERTICAL,
+    );
+  }
+
+  _positionDragGhost(clientX, clientY) {
+    if (!this._dragState?.ghost) return;
+    this._dragState.ghost.style.left = `${clientX}px`;
+    this._dragState.ghost.style.top = `${clientY}px`;
+  }
+
+  _getGridCellAtPoint(clientX, clientY) {
+    const gridEl = this.hudView.els.placementGrid;
+    if (!gridEl) return null;
+    const rect = gridEl.getBoundingClientRect();
+    if (
+      clientX < rect.left ||
+      clientX > rect.right ||
+      clientY < rect.top ||
+      clientY > rect.bottom
+    ) {
+      return null;
+    }
+    const pad = 6;
+    const innerW = Math.max(1, rect.width - pad * 2);
+    const innerH = Math.max(1, rect.height - pad * 2);
+    const x = Math.floor(((clientX - rect.left - pad) / innerW) * this._rules.boardSize);
+    const y = Math.floor(((clientY - rect.top - pad) / innerH) * this._rules.boardSize);
+    if (x < 0 || y < 0 || x >= this._rules.boardSize || y >= this._rules.boardSize) return null;
+    return { x, y };
+  }
+
+  _updateDragPreview(clientX, clientY) {
+    if (!this._dragState) return;
+    const cell = this._getGridCellAtPoint(clientX, clientY);
+    if (!cell) {
+      this.hudView.clearPlacementPreview();
+      return;
+    }
+    const { size, orientation } = this._dragState;
+    const origin = new Coordinate(cell.x, cell.y);
+    const probe = new Ship('__preview__', size, origin, orientation);
+    const valid = this._draftBoard.canPlaceShip(size, origin, orientation);
+    this.hudView.highlightPlacementPreview(probe.getOccupiedCells(), valid);
+  }
+
+  _onShipDragMove(e) {
+    if (!this._dragState || e.pointerId !== this._dragState.pointerId) return;
+    e.preventDefault();
+    this._dragState.lastX = e.clientX;
+    this._dragState.lastY = e.clientY;
+    if (Math.hypot(e.clientX - this._dragState.startX, e.clientY - this._dragState.startY) > 6) {
+      this._dragState.moved = true;
+    }
+    this._positionDragGhost(e.clientX, e.clientY);
+    this._updateDragPreview(e.clientX, e.clientY);
+  }
+
+  _onShipDragEnd(e) {
+    if (!this._dragState || e.pointerId !== this._dragState.pointerId) return;
+    const state = this._dragState;
+    this._cleanupDragVisuals();
+
+    // Короткий клик по стоящему кораблю — пробуем повернуть его на месте
+    if (state.source === 'board' && !state.moved && state.originalShip) {
+      const altOrientation =
+        state.originalShip.orientation === Orientation.HORIZONTAL
+          ? Orientation.VERTICAL
+          : Orientation.HORIZONTAL;
+      const rotated = new Ship(
+        state.originalShip.id,
+        state.originalShip.size,
+        state.originalShip.origin,
+        altOrientation,
+      );
+      if (!this._draftBoard.placeShip(rotated, rotated.origin, altOrientation)) {
+        const restored = new Ship(
+          state.originalShip.id,
+          state.originalShip.size,
+          state.originalShip.origin,
+          state.originalShip.orientation,
+        );
+        this._draftBoard.placeShip(restored, restored.origin, restored.orientation);
+      }
+      this._syncDraftAfterEdit();
+      return;
+    }
+
+    const cell = this._getGridCellAtPoint(e.clientX, e.clientY);
+    if (cell) {
+      const origin = new Coordinate(cell.x, cell.y);
+      this._shipCounter += 1;
+      const shipId = state.originalShip ? state.originalShip.id : `ship-${this._shipCounter}`;
+      const placed = new Ship(shipId, state.size, origin, state.orientation);
+      if (!this._draftBoard.placeShip(placed, origin, state.orientation) && state.originalShip) {
+        // Если на новую клетку поставить нельзя, возвращаем корабль на прежнее место
+        const restored = new Ship(
+          state.originalShip.id,
+          state.originalShip.size,
+          state.originalShip.origin,
+          state.originalShip.orientation,
+        );
+        this._draftBoard.placeShip(restored, restored.origin, restored.orientation);
+      }
+    }
+    // Если отпустили за пределами сетки — корабль остаётся снятым (возвращён в док)
+    this._syncDraftAfterEdit();
+  }
+
+  _cancelShipDrag() {
+    if (!this._dragState) return;
+    const state = this._dragState;
+    this._cleanupDragVisuals();
+    if (state.originalShip) {
+      const restored = new Ship(
+        state.originalShip.id,
+        state.originalShip.size,
+        state.originalShip.origin,
+        state.originalShip.orientation,
+      );
+      this._draftBoard.placeShip(restored, restored.origin, restored.orientation);
+    }
+    this._renderDraftPlacement();
+  }
+
+  _cleanupDragVisuals() {
+    if (this._dragState?.ghost?.parentElement) {
+      this._dragState.ghost.parentElement.removeChild(this._dragState.ghost);
+    }
+    this._dragState = null;
+    this.hudView.clearPlacementPreview();
+  }
+
+  _syncDraftAfterEdit() {
+    this._renderDraftPlacement();
+    if (this._rules.validateFleet(this._draftBoard.ships)) {
+      this.sessionClient?.submitFleet(this._draftBoard.ships);
     }
   }
 
+  _handleBoardShipPointerDown(e, x, y) {
+    if (this.currentView?.selfReady) return;
+    const cell = this._draftBoard.getCell(new Coordinate(x, y));
+    if (!cell?.shipId) return;
+    const ship = this._draftBoard.ships.find((s) => s.id === cell.shipId);
+    if (!ship) return;
+
+    const snapshot = {
+      id: ship.id,
+      size: ship.size,
+      origin: new Coordinate(ship.origin.x, ship.origin.y),
+      orientation: ship.orientation,
+    };
+    this._draftBoard.removeShip(ship.id);
+    this._renderDraftPlacement();
+    this._startShipDrag(e, {
+      source: 'board',
+      size: snapshot.size,
+      orientation: snapshot.orientation,
+      originalShip: snapshot,
+    });
+  }
+
   _renderDraftPlacement() {
-    const remaining = SHIP_QUEUE.length - this._draftBoard.ships.length;
-    const nextSize = SHIP_QUEUE[this._draftBoard.ships.length];
-    const dirLabel = this._placementOrientation === Orientation.HORIZONTAL ? 'горизонтально' : 'вертикально';
-    const hint = remaining > 0
-      ? `Поставьте ${nextSize}-палубный корабль (${dirLabel}), осталось: ${remaining}`
-      : 'Все 10 кораблей расставлены — нажмите «Готов»';
     const grid = this._draftBoard.grid.map((row) => row.map((c) => c.state));
-    this.hudView.renderPlacementHud(
-      Boolean(this.currentView?.selfReady),
-      Boolean(this.currentView?.opponentReady),
+    const remainingShips = this._getRemainingShips();
+    this.hudView.renderPlacementHud({
+      ready: Boolean(this.currentView?.selfReady),
       grid,
-      (x, y) => this._handlePlacementCellClick(x, y),
-      hint,
-    );
+      remainingShips,
+      orientation: this._placementOrientation,
+      onDockPointerDown: (e, size) =>
+        this._startShipDrag(e, {
+          source: 'dock',
+          size,
+          orientation: this._placementOrientation,
+        }),
+      onGridPointerDown: (e, x, y) => this._handleBoardShipPointerDown(e, x, y),
+    });
   }
 
   async _ensureSceneReady() {
