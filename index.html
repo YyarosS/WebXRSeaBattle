@@ -126,34 +126,43 @@
       </div>
     </section>
 
-    <!-- Экран 3: Игровая сессия (WebAR / Псевдо-AR + 3D + HUD) -->
-    <section id="screen-game" class="screen hidden">
-      <div class="card game-card">
-        <header class="game-header">
-          <span id="ar-mode-badge" class="ar-badge">Псевдо-AR • Подготовка</span>
-          <div class="game-header__actions">
-            <button id="btn-toggle-ar" class="btn btn--tiny" type="button">AR / Псевдо-AR</button>
-            <button id="btn-game-exit" class="btn btn--ghost" type="button">Выйти</button>
-          </div>
-        </header>
+    <!-- Экран 3: Полноэкранный WebAR / 3D бой с наложенным HUD -->
+    <section id="screen-game" class="screen screen--ar hidden">
+      <div class="ar-stage">
+        <video id="ar-video" class="ar-video" playsinline muted autoplay></video>
+        <div id="ar-canvas-container" class="ar-canvas-container"></div>
 
-        <div id="turn-banner" class="turn-banner" data-turn="self">Ожидание начала боя...</div>
+        <div class="ar-hud">
+          <header class="ar-hud__top">
+            <span id="ar-mode-badge" class="ar-badge">Псевдо-AR • Подготовка</span>
+            <div id="turn-banner" class="turn-banner" data-turn="self">Ожидание начала боя...</div>
+            <div class="game-header__actions">
+              <button id="btn-toggle-ar" class="btn btn--tiny" type="button">AR / Псевдо-AR</button>
+              <button id="btn-toggle-radar" class="btn btn--tiny" type="button">2D-радар</button>
+              <button id="btn-game-exit" class="btn btn--ghost" type="button">Выйти</button>
+            </div>
+          </header>
 
-        <div class="ar-viewport">
-          <video id="ar-video" class="ar-video" playsinline muted autoplay></video>
-          <div id="ar-canvas-container" class="ar-canvas-container"></div>
+          <footer class="ar-hud__bottom">
+            <span class="ar-legend ar-legend--own">Ваш флот</span>
+            <span class="ar-hint">Тап по правому 3D-полю — выстрел • Тяните — поворот • Колесо — масштаб</span>
+            <span class="ar-legend ar-legend--enemy">Поле соперника</span>
+          </footer>
         </div>
 
-        <div class="battle-grids">
-          <div class="battle-grid-panel">
-            <h3>Поле соперника</h3>
-            <div id="enemy-battle-grid" class="board-grid board-grid--compact"></div>
+        <!-- Опциональный сворачиваемый 2D-радар (скрыт по умолчанию, чтобы не перекрывать 3D/AR) -->
+        <aside id="radar-drawer" class="radar-drawer hidden">
+          <div class="battle-grids">
+            <div class="battle-grid-panel">
+              <h3>Поле соперника</h3>
+              <div id="enemy-battle-grid" class="board-grid board-grid--compact"></div>
+            </div>
+            <div class="battle-grid-panel">
+              <h3>Ваш флот</h3>
+              <div id="own-battle-grid" class="board-grid board-grid--compact"></div>
+            </div>
           </div>
-          <div class="battle-grid-panel">
-            <h3>Ваш флот</h3>
-            <div id="own-battle-grid" class="board-grid board-grid--compact"></div>
-          </div>
-        </div>
+        </aside>
       </div>
     </section>
   </main>

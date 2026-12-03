@@ -2,12 +2,12 @@ import { CellState, Orientation } from '../game/enums.js';
 import { ShipModelLoader } from './ShipModelLoader.js';
 
 const CELL_COLORS = {
-  [CellState.EMPTY]: 0x264666,
-  [CellState.SHIP]: 0x3b7a9e,
-  [CellState.MISS]: 0x89a8b8,
-  [CellState.HIT]: 0xff7043,
-  [CellState.SUNK]: 0xd32f2f,
-  [CellState.BLOCKED]: 0x384b5c,
+  [CellState.EMPTY]: 0x163d5c,
+  [CellState.SHIP]: 0x1d5278,
+  [CellState.MISS]: 0x265470,
+  [CellState.HIT]: 0x8f2d1c,
+  [CellState.SUNK]: 0x6b1414,
+  [CellState.BLOCKED]: 0x162a3d,
 };
 
 export class BattleSceneRenderer {
@@ -18,66 +18,149 @@ export class BattleSceneRenderer {
     this.renderer = null;
     this.sceneRoot = null;
     this.modelLoader = new ShipModelLoader(THREE, GLTFLoader);
-    this._enemyGridGroup = null;
+
     this._ownGridGroup = null;
-    this._enemyCells = [];
+    this._enemyGridGroup = null;
     this._ownCells = [];
-    this._shipsGroup = null;
+    this._enemyCells = [];
+    this._ownShipsGroup = null;
+    this._enemyShipsGroup = null;
+    this._ownMarkersGroup = null;
+    this._enemyMarkersGroup = null;
+    this._effectsGroup = null;
+    this._hoverReticle = null;
+
+    this._animatedShips = [];
+    this._animatedFires = [];
+    this._projectiles = [];
+    this._lastView = null;
+    this._externalCamera = null;
+    this._externalRenderActive = false;
     this._rafId = null;
     this._cellSize = 0.22;
+    this._cellGap = 0.02;
+    this._clockStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
   }
 
-  init(container) {
+  get _step() {
+    return this._cellSize + this._cellGap;
+  }
+
+  get _halfBoard() {
+    return (9 * this._step) / 2;
+  }
+
+  async init(container) {
     const THREE = this.THREE;
     if (!THREE || !container) return;
 
     this.scene = new THREE.Scene();
-    const w = container.clientWidth || 640;
-    const h = container.clientHeight || 400;
+    const w = container.clientWidth || window.innerWidth || 800;
+    const h = container.clientHeight || window.innerHeight || 500;
 
-    this.camera = new THREE.PerspectiveCamera(48, w / h, 0.1, 100);
-    this.camera.position.set(0, 3.2, 3.6);
-    this.camera.lookAt(0, 0, 0);
+    this.camera = new THREE.PerspectiveCamera(46, w / h, 0.1, 100);
+    this.camera.position.set(0, 3.6, 4.1);
+    this.camera.lookAt(0, -0.1, 0);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    if ('outputColorSpace' in this.renderer && THREE.SRGBColorSpace) {
+      this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    }
     container.innerHTML = '';
     container.appendChild(this.renderer.domElement);
 
-    const ambient = new THREE.AmbientLight(0xffffff, 0.85);
-    const dir = new THREE.DirectionalLight(0xdafff4, 0.9);
-    dir.position.set(3, 6, 4);
-    this.scene.add(ambient, dir);
+    const hemi = new THREE.HemisphereLight(0xdaf7ff, 0x1a2844, 1.15);
+    const dir = new THREE.DirectionalLight(0xffffff, 1.35);
+    dir.position.set(4, 8, 5);
+    const rim = new THREE.DirectionalLight(0x65ddd6, 0.55);
+    rim.position.set(-5, 4, -4);
+    this.scene.add(hemi, dir, rim);
 
     this.sceneRoot = new THREE.Group();
     this.scene.add(this.sceneRoot);
 
-    this._ownGridGroup = this._createBoardGroup(-1.3, 'own');
-    this._enemyGridGroup = this._createBoardGroup(1.3, 'enemy');
-    this._shipsGroup = new THREE.Group();
-    this._ownGridGroup.add(this._shipsGroup);
+    this._ownGridGroup = this._createBoardGroup(-1.42, 'own', 0x65ddd6);
+    this._enemyGridGroup = this._createBoardGroup(1.42, 'enemy', 0xff7043);
 
-    this.sceneRoot.add(this._ownGridGroup, this._enemyGridGroup);
-    this.modelLoader.preloadModels();
+    this._ownShipsGroup = new THREE.Group();
+    this._ownMarkersGroup = new THREE.Group();
+    this._ownGridGroup.add(this._ownShipsGroup, this._ownMarkersGroup);
 
-    const animate = () => {
+    this._enemyShipsGroup = new THREE.Group();
+    this._enemyMarkersGroup = new THREE.Group();
+    this._enemyGridGroup.add(this._enemyShipsGroup, this._enemyMarkersGroup);
+
+    this._effectsGroup = new THREE.Group();
+    this.sceneRoot.add(this._ownGridGroup, this._enemyGridGroup, this._effectsGroup);
+
+    // 3D-прицел на вражеском поле
+    this._hoverReticle = this._createHoverReticle();
+    this._hoverReticle.visible = false;
+    this._enemyGridGroup.add(this._hoverReticle);
+
+    const animate = (now) => {
       this._rafId = requestAnimationFrame(animate);
-      if (this.renderer && this.scene && this.camera) {
+      this._tickAnimations((now - this._clockStart) * 0.001);
+      if (!this._externalRenderActive && this.renderer && this.scene && this.camera) {
         this.renderer.render(this.scene, this.camera);
       }
     };
-    animate();
+    this._rafId = requestAnimationFrame(animate);
+
+    // Ждём загрузки всех 3D-моделей и перерисовываем сцену
+    await this.modelLoader.preloadModels();
+    if (this._lastView) {
+      this.renderState(this._lastView);
+    }
   }
 
-  _createBoardGroup(offsetX, kind) {
+  _createBoardGroup(offsetX, kind, accentHex) {
     const THREE = this.THREE;
     const group = new THREE.Group();
     group.position.set(offsetX, 0, 0);
 
-    const step = this._cellSize + 0.02;
-    const half = (9 * step) / 2;
-    const geom = new THREE.BoxGeometry(this._cellSize, 0.05, this._cellSize);
+    const boardSpan = 10 * this._step;
+
+    // Морская подложка (глубокая вода)
+    const baseGeom = new THREE.BoxGeometry(boardSpan + 0.16, 0.06, boardSpan + 0.16);
+    const baseMat = new THREE.MeshStandardMaterial({
+      color: 0x0b2238,
+      metalness: 0.25,
+      roughness: 0.35,
+      transparent: true,
+      opacity: 0.88,
+    });
+    const baseMesh = new THREE.Mesh(baseGeom, baseMat);
+    baseMesh.position.y = -0.04;
+    group.add(baseMesh);
+
+    // Светящаяся рамка вокруг поля (бирюзовая — свой флот, коралловая — враг)
+    const frameThick = 0.045;
+    const frameH = 0.055;
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: accentHex,
+      emissive: accentHex,
+      emissiveIntensity: 0.35,
+      roughness: 0.3,
+    });
+    const halfSpan = (boardSpan + 0.14) / 2;
+    const hBarGeom = new THREE.BoxGeometry(boardSpan + 0.18, frameH, frameThick);
+    const vBarGeom = new THREE.BoxGeometry(frameThick, frameH, boardSpan + 0.14);
+
+    const topBar = new THREE.Mesh(hBarGeom, frameMat);
+    topBar.position.set(0, 0.0, -halfSpan);
+    const botBar = new THREE.Mesh(hBarGeom, frameMat);
+    botBar.position.set(0, 0.0, halfSpan);
+    const leftBar = new THREE.Mesh(vBarGeom, frameMat);
+    leftBar.position.set(-halfSpan, 0.0, 0);
+    const rightBar = new THREE.Mesh(vBarGeom, frameMat);
+    rightBar.position.set(halfSpan, 0.0, 0);
+    group.add(topBar, botBar, leftBar, rightBar);
+
+    // Сетка клеток 10x10
+    const geom = new THREE.BoxGeometry(this._cellSize, 0.024, this._cellSize);
     const list = kind === 'own' ? this._ownCells : this._enemyCells;
     list.length = 0;
 
@@ -85,17 +168,49 @@ export class BattleSceneRenderer {
       for (let x = 0; x < 10; x += 1) {
         const mat = new THREE.MeshStandardMaterial({
           color: CELL_COLORS[CellState.EMPTY],
+          metalness: 0.15,
+          roughness: 0.25,
           transparent: true,
-          opacity: 0.85,
+          opacity: 0.72,
         });
         const mesh = new THREE.Mesh(geom, mat);
-        mesh.position.set(x * step - half, 0, y * step - half);
+        mesh.position.set(x * this._step - this._halfBoard, 0.004, y * this._step - this._halfBoard);
         mesh.userData = { x, y, kind };
         group.add(mesh);
         list.push(mesh);
       }
     }
+
     return group;
+  }
+
+  _createHoverReticle() {
+    const THREE = this.THREE;
+    const geom = new THREE.RingGeometry(this._cellSize * 0.32, this._cellSize * 0.48, 24);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x65ddd6,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const ring = new THREE.Mesh(geom, mat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.035;
+    return ring;
+  }
+
+  setHoverCell(coord) {
+    if (!this._hoverReticle) return;
+    if (!coord) {
+      this._hoverReticle.visible = false;
+      return;
+    }
+    this._hoverReticle.position.set(
+      coord.x * this._step - this._halfBoard,
+      0.035,
+      coord.y * this._step - this._halfBoard,
+    );
+    this._hoverReticle.visible = true;
   }
 
   getEnemyGridMeshes() {
@@ -106,30 +221,151 @@ export class BattleSceneRenderer {
     return this.sceneRoot;
   }
 
+  getActiveCamera() {
+    return this._externalRenderActive && this._externalCamera ? this._externalCamera : this.camera;
+  }
+
+  setExternalRenderActive(active, externalCamera = null) {
+    this._externalRenderActive = Boolean(active);
+    this._externalCamera = active ? externalCamera : null;
+
+    if (this.renderer?.domElement) {
+      this.renderer.domElement.style.display = active ? 'none' : 'block';
+    }
+
+    if (!active && this.scene && this.sceneRoot && this.sceneRoot.parent !== this.scene) {
+      this.sceneRoot.position.set(0, 0, 0);
+      this.sceneRoot.rotation.set(0, 0, 0);
+      this.sceneRoot.scale.setScalar(1);
+      this.scene.add(this.sceneRoot);
+    }
+  }
+
   renderState(view) {
+    this._lastView = view;
     if (!this.THREE || !view) return;
 
     this._applyGridColors(this._ownCells, view.ownBoardGrid);
     this._applyGridColors(this._enemyCells, view.trackingGrid);
 
-    if (this._shipsGroup) {
-      while (this._shipsGroup.children.length > 0) {
-        this._shipsGroup.remove(this._shipsGroup.children[0]);
-      }
-      const step = this._cellSize + 0.02;
-      const half = (9 * step) / 2;
+    this._animatedShips.length = 0;
+    this._animatedFires.length = 0;
 
-      for (const ship of view.ownShips || []) {
-        const mesh = this.modelLoader.createShipMesh(ship, this._cellSize);
-        if (!mesh) continue;
-        const cx = ship.orientation === Orientation.HORIZONTAL
-          ? ship.origin.x + (ship.size - 1) / 2
-          : ship.origin.x;
-        const cy = ship.orientation === Orientation.VERTICAL
-          ? ship.origin.y + (ship.size - 1) / 2
-          : ship.origin.y;
-        mesh.position.set(cx * step - half, 0.1, cy * step - half);
-        this._shipsGroup.add(mesh);
+    // 1. Свои 3D-корабли
+    this._renderShipsGroup(this._ownShipsGroup, view.ownShips || [], view.ownBoardGrid, false);
+
+    // 2. Потопленные 3D-корабли соперника
+    this._renderShipsGroup(this._enemyShipsGroup, view.sunkOpponentShips || [], view.trackingGrid, true);
+
+    // 3. 3D-маркеры попаданий и промахов на обеих досках
+    this._renderBoardMarkers(this._ownMarkersGroup, view.ownBoardGrid);
+    this._renderBoardMarkers(this._enemyMarkersGroup, view.trackingGrid);
+  }
+
+  _isShipSunkOnGrid(ship, grid) {
+    if (!Array.isArray(grid) || grid.length === 0) return false;
+    for (let i = 0; i < ship.size; i += 1) {
+      const x = ship.orientation === Orientation.HORIZONTAL ? ship.origin.x + i : ship.origin.x;
+      const y = ship.orientation === Orientation.VERTICAL ? ship.origin.y + i : ship.origin.y;
+      const st = grid[y]?.[x];
+      if (st !== CellState.SUNK) return false;
+    }
+    return true;
+  }
+
+  _renderShipsGroup(group, ships, grid, isEnemy) {
+    if (!group) return;
+    while (group.children.length > 0) {
+      group.remove(group.children[0]);
+    }
+
+    for (let idx = 0; idx < ships.length; idx += 1) {
+      const ship = ships[idx];
+      const sunk = isEnemy || this._isShipSunkOnGrid(ship, grid);
+      const mesh = this.modelLoader.createShipMesh(ship, this._cellSize, { sunk, isEnemy });
+      if (!mesh) continue;
+
+      const cx = ship.orientation === Orientation.HORIZONTAL
+        ? ship.origin.x + (ship.size - 1) / 2
+        : ship.origin.x;
+      const cy = ship.orientation === Orientation.VERTICAL
+        ? ship.origin.y + (ship.size - 1) / 2
+        : ship.origin.y;
+
+      const baseY = sunk ? 0.0 : 0.025;
+      mesh.position.set(cx * this._step - this._halfBoard, baseY, cy * this._step - this._halfBoard);
+      group.add(mesh);
+
+      if (!sunk) {
+        this._animatedShips.push({
+          mesh,
+          baseY,
+          phase: idx * 0.9 + cx * 0.4,
+        });
+      }
+    }
+  }
+
+  _renderBoardMarkers(group, grid) {
+    const THREE = this.THREE;
+    if (!group || !Array.isArray(grid)) return;
+
+    while (group.children.length > 0) {
+      group.remove(group.children[0]);
+    }
+
+    for (let y = 0; y < grid.length; y += 1) {
+      for (let x = 0; x < grid[y].length; x += 1) {
+        const state = grid[y][x];
+        const px = x * this._step - this._halfBoard;
+        const pz = y * this._step - this._halfBoard;
+
+        if (state === CellState.MISS) {
+          // Белое кольцо всплеска на воде
+          const ringGeom = new THREE.TorusGeometry(this._cellSize * 0.24, 0.014, 8, 18);
+          const ringMat = new THREE.MeshStandardMaterial({
+            color: 0xdaf7ff,
+            emissive: 0x65ddd6,
+            emissiveIntensity: 0.25,
+            roughness: 0.3,
+          });
+          const ring = new THREE.Mesh(ringGeom, ringMat);
+          ring.rotation.x = Math.PI / 2;
+          ring.position.set(px, 0.032, pz);
+          group.add(ring);
+        } else if (state === CellState.HIT || state === CellState.SUNK) {
+          // 3D-пламя и дым в точке попадания
+          const fireGroup = new THREE.Group();
+          fireGroup.position.set(px, 0.04, pz);
+
+          const flameGeom = new THREE.ConeGeometry(this._cellSize * 0.22, this._cellSize * 0.65, 7);
+          const flameMat = new THREE.MeshStandardMaterial({
+            color: state === CellState.SUNK ? 0xff3d00 : 0xff8f00,
+            emissive: state === CellState.SUNK ? 0xd50000 : 0xff5722,
+            emissiveIntensity: 0.85,
+            roughness: 0.4,
+          });
+          const flame = new THREE.Mesh(flameGeom, flameMat);
+          flame.position.y = this._cellSize * 0.32;
+          fireGroup.add(flame);
+
+          const smokeGeom = new THREE.SphereGeometry(this._cellSize * 0.16, 8, 8);
+          const smokeMat = new THREE.MeshStandardMaterial({
+            color: 0x2b2b33,
+            transparent: true,
+            opacity: 0.65,
+            roughness: 0.9,
+          });
+          const smoke = new THREE.Mesh(smokeGeom, smokeMat);
+          smoke.position.set(0.02, this._cellSize * 0.72, -0.01);
+          fireGroup.add(smoke);
+
+          group.add(fireGroup);
+          this._animatedFires.push({
+            mesh: flame,
+            phase: x * 0.7 + y * 1.1,
+          });
+        }
       }
     }
   }
@@ -140,17 +376,61 @@ export class BattleSceneRenderer {
       const { x, y } = mesh.userData;
       const state = grid[y]?.[x] || CellState.EMPTY;
       mesh.material.color.setHex(CELL_COLORS[state] ?? CELL_COLORS[CellState.EMPTY]);
+      mesh.material.opacity = state === CellState.BLOCKED ? 0.38 : 0.74;
     }
   }
 
   playShotEffect(result) {
-    if (!this.THREE || !result || !result.coord) return;
-    const target = this._enemyCells.find(
-      (m) => m.userData.x === result.coord.x && m.userData.y === result.coord.y,
-    );
-    if (!target) return;
-    target.position.y = 0.12;
-    setTimeout(() => { target.position.y = 0; }, 220);
+    const THREE = this.THREE;
+    if (!THREE || !result || !result.coord || !this._effectsGroup) return;
+
+    const targetX = 1.42 + result.coord.x * this._step - this._halfBoard;
+    const targetZ = result.coord.y * this._step - this._halfBoard;
+
+    // Снаряд летит со стороны своего флота в выбранную клетку по параболе
+    const shellGeom = new THREE.SphereGeometry(0.045, 10, 10);
+    const shellMat = new THREE.MeshBasicMaterial({ color: 0xffe082 });
+    const shell = new THREE.Mesh(shellGeom, shellMat);
+
+    const start = new THREE.Vector3(-1.42, 0.3, 0);
+    const end = new THREE.Vector3(targetX, 0.06, targetZ);
+    shell.position.copy(start);
+    this._effectsGroup.add(shell);
+
+    this._projectiles.push({
+      mesh: shell,
+      start,
+      end,
+      startedAt: (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.001,
+      duration: 0.38,
+    });
+  }
+
+  _tickAnimations(t) {
+    // Плавная качка кораблей на воде
+    for (const item of this._animatedShips) {
+      item.mesh.position.y = item.baseY + Math.sin(t * 2.1 + item.phase) * 0.014;
+      item.mesh.rotation.z = Math.sin(t * 1.6 + item.phase) * 0.04;
+    }
+
+    // Пульсация огня на подбитых клетках
+    for (const f of this._animatedFires) {
+      const s = 0.88 + Math.sin(t * 7.5 + f.phase) * 0.18;
+      f.mesh.scale.set(1, s, 1);
+    }
+
+    // Полёт 3D-снарядов
+    const nowSec = (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.001;
+    for (let i = this._projectiles.length - 1; i >= 0; i -= 1) {
+      const p = this._projectiles[i];
+      const u = Math.min(1, (nowSec - p.startedAt) / p.duration);
+      p.mesh.position.lerpVectors(p.start, p.end, u);
+      p.mesh.position.y += Math.sin(u * Math.PI) * 1.15;
+      if (u >= 1) {
+        this._effectsGroup?.remove(p.mesh);
+        this._projectiles.splice(i, 1);
+      }
+    }
   }
 
   resize(w, h) {

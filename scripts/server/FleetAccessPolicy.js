@@ -22,6 +22,9 @@ export class FleetAccessPolicy {
     const ownShips = this.canViewOwnShips(playerId, player.id)
       ? player.ownBoard.ships.map((s) => s.toJSON())
       : [];
+    const sunkOpponentShips = opponent
+      ? opponent.ownBoard.ships.filter((s) => s.isSunk()).map((s) => s.toJSON())
+      : [];
 
     return new PlayerStateView({
       phase: engine.phase,
@@ -31,6 +34,7 @@ export class FleetAccessPolicy {
       opponentNickname: opponent ? opponent.nickname : '',
       ownBoardGrid,
       ownShips,
+      sunkOpponentShips,
       trackingGrid,
       stateVersion,
       selfPlayerId: player.id,

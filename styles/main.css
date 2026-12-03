@@ -552,18 +552,121 @@ body {
   opacity: 0.55;
 }
 
-/* AR/3D экран игры */
-.game-card {
-  max-width: 920px;
+/* Полноэкранный WebAR / 3D экран игры */
+.screen--ar {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  z-index: 20;
+  padding: 0;
 }
 
-.game-header {
+.ar-stage {
+  position: relative;
   width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 35%, #163352 0%, #0b182b 60%, #070d18 100%);
+}
+
+.ar-video,
+.ar-canvas-container,
+.mindar-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.ar-video {
+  object-fit: cover;
+  opacity: 0.92;
+  pointer-events: none;
+}
+
+.ar-canvas-container {
+  z-index: 2;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.mindar-layer {
+  z-index: 1;
+}
+
+.ar-hud {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 14px 18px;
+  pointer-events: none;
+}
+
+.ar-hud__top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+.ar-hud__top > *,
+.ar-hud__bottom > * {
+  pointer-events: auto;
+}
+
+.ar-hud__bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ar-legend {
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background-color: rgba(11, 24, 43, 0.78);
+  backdrop-filter: blur(6px);
+}
+
+.ar-legend--own {
+  border: 1px solid #65ddd6;
+  color: #65ddd6;
+}
+
+.ar-legend--enemy {
+  border: 1px solid #ff7043;
+  color: #ffab91;
+}
+
+.ar-hint {
+  font-size: 0.78rem;
+  color: rgba(218, 255, 244, 0.85);
+  background-color: rgba(11, 24, 43, 0.72);
+  padding: 5px 12px;
+  border-radius: 999px;
+  backdrop-filter: blur(6px);
+}
+
+.radar-drawer {
+  position: absolute;
+  right: 16px;
+  bottom: 58px;
+  z-index: 6;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background-color: rgba(14, 24, 44, 0.92);
+  border: 1px solid rgba(101, 221, 214, 0.4);
+  backdrop-filter: blur(10px);
+  max-width: min(92vw, 560px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
 }
 
 .game-header__actions {
@@ -576,19 +679,21 @@ body {
   border-radius: 999px;
   font-size: 0.8rem;
   font-weight: 600;
-  background-color: rgba(101, 221, 214, 0.18);
+  background-color: rgba(11, 24, 43, 0.8);
   border: 1px solid var(--color-accent);
   color: var(--color-accent);
+  backdrop-filter: blur(6px);
 }
 
 .turn-banner {
-  width: 100%;
-  padding: 10px 14px;
-  border-radius: var(--radius-md);
+  padding: 8px 16px;
+  border-radius: 999px;
   text-align: center;
+  font-size: 0.9rem;
   font-weight: 600;
-  background-color: rgba(46, 24, 70, 0.7);
+  background-color: rgba(11, 24, 43, 0.82);
   border: 1px solid rgba(101, 221, 214, 0.4);
+  backdrop-filter: blur(6px);
 }
 
 .turn-banner[data-turn="self"] {
@@ -596,46 +701,23 @@ body {
   border-color: var(--color-accent);
 }
 
-.ar-viewport {
-  position: relative;
-  width: 100%;
-  height: 300px;
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  background-color: rgba(20, 12, 34, 0.85);
-  border: 1px solid rgba(101, 221, 214, 0.35);
-}
-
-.ar-video,
-.ar-canvas-container {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
-.ar-video {
-  object-fit: cover;
-  opacity: 0.55;
-}
-
 .battle-grids {
   width: 100%;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: 14px;
 }
 
 .battle-grid-panel {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .battle-grid-panel h3 {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: 0.85rem;
   color: var(--color-light);
 }
 

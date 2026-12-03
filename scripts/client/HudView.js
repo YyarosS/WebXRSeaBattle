@@ -43,6 +43,8 @@ export class HudView {
       arCanvasContainer: doc.getElementById('ar-canvas-container'),
       arModeBadge: doc.getElementById('ar-mode-badge'),
       btnToggleAr: doc.getElementById('btn-toggle-ar'),
+      btnToggleRadar: doc.getElementById('btn-toggle-radar'),
+      radarDrawer: doc.getElementById('radar-drawer'),
       turnBanner: doc.getElementById('turn-banner'),
       enemyBattleGrid: doc.getElementById('enemy-battle-grid'),
       ownBattleGrid: doc.getElementById('own-battle-grid'),

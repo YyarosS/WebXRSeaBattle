@@ -4,7 +4,7 @@ export const ArMode = Object.freeze({
 });
 
 export class IArTrackingStrategy {
-  async start(_video, _root) { throw new Error('Not implemented'); }
+  async start(_video, _root, _ctx) { throw new Error('Not implemented'); }
   stop() { throw new Error('Not implemented'); }
   isTracking() { throw new Error('Not implemented'); }
   getMode() { throw new Error('Not implemented'); }
@@ -20,6 +20,8 @@ export class MindArMarkerTracker extends IArTrackingStrategy {
     this.mindarThree = null;
     this.markerFileUrl = markerFileUrl;
     this.anchor = null;
+    this._mindarContainer = null;
+    this._sceneRenderer = null;
     this._tracking = false;
     this._listeners = [];
   }
@@ -46,23 +48,40 @@ export class MindArMarkerTracker extends IArTrackingStrategy {
     }
   }
 
-  async start(video, root) {
+  async start(video, root, { THREE = null, sceneRenderer = null } = {}) {
     const MindARThree = await this._loadMindArCtor();
     const hasMarker = await this._markerExists();
     if (!MindARThree || !hasMarker || !video?.parentElement) {
       throw new Error('MindAR или файл маркера (.mind) недоступен');
     }
 
+    this._sceneRenderer = sceneRenderer;
+    const hostEl = video.parentElement;
+    const container = document.createElement('div');
+    container.className = 'mindar-layer';
+    hostEl.appendChild(container);
+    this._mindarContainer = container;
+
     this.mindarThree = new MindARThree({
-      container: video.parentElement,
+      container,
       imageTargetSrc: this.markerFileUrl,
     });
     const { renderer, scene, camera } = this.mindarThree;
+
+    // Освещение в сцене MindAR — без него MeshStandardMaterial на 3D-моделях будет чёрным
+    if (THREE) {
+      const hemi = new THREE.HemisphereLight(0xdaf7ff, 0x1a2844, 1.2);
+      const dir = new THREE.DirectionalLight(0xffffff, 1.35);
+      dir.position.set(2, 4, 3);
+      scene.add(hemi, dir);
+    }
+
     const anchorObj = this.mindarThree.addAnchor(0);
     this.anchor = anchorObj.group;
 
     if (root) {
-      root.scale.setScalar(0.35);
+      root.position.set(0, 0, 0);
+      root.scale.setScalar(0.32);
       root.rotation.set(Math.PI / 2, 0, 0);
       this.anchor.add(root);
     }
@@ -76,7 +95,14 @@ export class MindArMarkerTracker extends IArTrackingStrategy {
       this._listeners.forEach((cb) => cb(false));
     };
 
-    await this.mindarThree.start();
+    try {
+      await this.mindarThree.start();
+    } catch (err) {
+      this.stop();
+      throw err;
+    }
+
+    this._sceneRenderer?.setExternalRenderActive(true, camera);
     renderer.setAnimationLoop(() => {
       renderer.render(scene, camera);
     });
@@ -90,6 +116,11 @@ export class MindArMarkerTracker extends IArTrackingStrategy {
       } catch { /* ignore */ }
       this.mindarThree = null;
     }
+    if (this._mindarContainer?.parentElement) {
+      this._mindarContainer.parentElement.removeChild(this._mindarContainer);
+    }
+    this._mindarContainer = null;
+    this._sceneRenderer?.setExternalRenderActive(false, null);
     this._tracking = false;
   }
 
@@ -115,7 +146,7 @@ export class PseudoArCameraTracker extends IArTrackingStrategy {
     super();
     this.mediaStream = null;
     this.videoElement = null;
-    this.boardPitch = 0.45;
+    this.boardPitch = 0.22;
     this.boardYaw = 0;
     this.boardScale = 1;
     this._sceneRoot = null;
@@ -123,9 +154,10 @@ export class PseudoArCameraTracker extends IArTrackingStrategy {
     this._listeners = [];
   }
 
-  async start(video, root) {
+  async start(video, root, { sceneRenderer = null } = {}) {
     this.videoElement = video;
     this._sceneRoot = root;
+    sceneRenderer?.setExternalRenderActive(false, null);
     this._applyTransform();
 
     if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia && video) {
@@ -137,7 +169,7 @@ export class PseudoArCameraTracker extends IArTrackingStrategy {
         video.srcObject = this.mediaStream;
         await video.play();
       } catch {
-        // Если камера недоступна (напр. ПК без камеры), 3D-поле всё равно работает поверх фона
+        // Если камера недоступна (напр. ПК без камеры), 3D-арена работает поверх морского градиента
         this.mediaStream = null;
       }
     }
@@ -155,9 +187,9 @@ export class PseudoArCameraTracker extends IArTrackingStrategy {
 
   handleGesture(dx = 0, dy = 0, pinch = 0) {
     this.boardYaw += dx * 0.006;
-    this.boardPitch = Math.max(-0.2, Math.min(1.25, this.boardPitch + dy * 0.006));
+    this.boardPitch = Math.max(-0.35, Math.min(1.15, this.boardPitch + dy * 0.006));
     if (pinch) {
-      this.boardScale = Math.max(0.5, Math.min(2.0, this.boardScale + pinch * 0.003));
+      this.boardScale = Math.max(0.55, Math.min(2.2, this.boardScale + pinch * 0.003));
     }
     this._applyTransform();
   }
@@ -198,6 +230,7 @@ export class ArModeController {
     this.isMarkerAvailable = false;
     this._video = null;
     this._root = null;
+    this._ctx = {};
     this._listeners = [];
   }
 
@@ -207,9 +240,10 @@ export class ArModeController {
     this.pseudoTracker.onTrackingChange((ok) => cb(this.currentMode, ok));
   }
 
-  async initAuto(video, root) {
+  async initAuto(video, root, ctx = {}) {
     this._video = video;
     this._root = root;
+    this._ctx = ctx;
     try {
       await this.switchMode(ArMode.MARKER_AR);
       this.isMarkerAvailable = true;
@@ -225,7 +259,7 @@ export class ArModeController {
       this.activeStrategy.stop();
     }
     const next = mode === ArMode.MARKER_AR ? this.markerTracker : this.pseudoTracker;
-    await next.start(this._video, this._root);
+    await next.start(this._video, this._root, this._ctx);
     this.activeStrategy = next;
     this.currentMode = next.getMode();
     this._listeners.forEach((cb) => cb(this.currentMode, this.isTracking()));
