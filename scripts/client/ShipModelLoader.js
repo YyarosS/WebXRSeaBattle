@@ -30,7 +30,12 @@ export class ShipModelLoader {
               resolve();
             },
             undefined,
-            () => resolve(),
+            (err) => {
+              if (size !== '4') {
+                console.warn(`Не удалось загрузить 3D-модель ${url}:`, err);
+              }
+              resolve();
+            },
           );
         }),
       ),

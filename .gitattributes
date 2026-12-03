@@ -44,3 +44,7 @@
 *.ttf filter=lfs diff=lfs merge=lfs -text
 *.otf filter=lfs diff=lfs merge=lfs -text
 *.woff2 filter=lfs diff=lfs merge=lfs -text
+
+# Лёгкие low-poly модели и маркер для GitHub Pages храним обычными бинарниками (без LFS)
+Models/LP_Models/*.glb !filter !diff !merge binary
+assets/*.png !filter !diff !merge binary
