@@ -36,6 +36,7 @@ export class BattleSceneRenderer {
     this._lastView = null;
     this._externalCamera = null;
     this._externalRenderActive = false;
+    this._container = null;
     this._rafId = null;
     this._cellSize = 0.22;
     this._cellGap = 0.02;
@@ -53,6 +54,7 @@ export class BattleSceneRenderer {
   async init(container) {
     const THREE = this.THREE;
     if (!THREE || !container) return;
+    this._container = container;
 
     this.scene = new THREE.Scene();
     const w = container.clientWidth || window.innerWidth || 800;
@@ -233,11 +235,17 @@ export class BattleSceneRenderer {
       this.renderer.domElement.style.display = active ? 'none' : 'block';
     }
 
-    if (!active && this.scene && this.sceneRoot && this.sceneRoot.parent !== this.scene) {
-      this.sceneRoot.position.set(0, 0, 0);
-      this.sceneRoot.rotation.set(0, 0, 0);
-      this.sceneRoot.scale.setScalar(1);
-      this.scene.add(this.sceneRoot);
+    if (!active && this.scene && this.sceneRoot) {
+      if (this.sceneRoot.parent !== this.scene) {
+        this.sceneRoot.position.set(0, 0, 0);
+        this.sceneRoot.rotation.set(0, 0, 0);
+        this.sceneRoot.scale.setScalar(1);
+        this.scene.add(this.sceneRoot);
+      }
+      this.sceneRoot.visible = true;
+      const w = this._container?.clientWidth || window.innerWidth;
+      const h = this._container?.clientHeight || window.innerHeight;
+      if (w && h) this.resize(w, h);
     }
   }
 

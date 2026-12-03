@@ -7,7 +7,7 @@ import { MqttRelayTransport, PeerJsTransport, BroadcastChannelTransport } from '
 import { LocalFileHistoryRepository } from '../server/BattleHistoryRepository.js';
 import { HostGameSession } from '../server/HostGameSession.js';
 import { LocalHostClientAdapter, PeerSessionClient } from './IGameSessionClient.js';
-import { ArMode, ArModeController } from './ArTracking.js';
+import { ArMode, ArModeController, requestMotionPermissions } from './ArTracking.js';
 import { BattleSceneRenderer } from './BattleSceneRenderer.js';
 import { GridRaycaster } from './GridRaycaster.js';
 import { HudView } from './HudView.js';
@@ -29,6 +29,8 @@ export class AppController {
     this._draftBoard = new Board(this._rules.boardSize);
     this._placementOrientation = Orientation.HORIZONTAL;
     this._sessionCode = '';
+    this._sceneInitialized = false;
+    this._sceneInitPromise = null;
     this._arInitialized = false;
     this._arInitPromise = null;
     this._resizeBound = false;
@@ -113,6 +115,7 @@ export class AppController {
     });
 
     els.btnReady?.addEventListener('click', () => {
+      requestMotionPermissions();
       if (!this._rules.validateFleet(this._draftBoard.ships)) {
         this._autoPlaceDraft();
       }
@@ -122,9 +125,9 @@ export class AppController {
     });
 
     els.btnResetSurface?.addEventListener('click', () => this.arController.resetSurface());
-    els.btnToggleAr?.addEventListener('click', () => this.toggleArMode());
-    els.btnToggleRadar?.addEventListener('click', () => {
-      els.radarDrawer?.classList.toggle('hidden');
+    els.btnToggleAr?.addEventListener('click', () => {
+      requestMotionPermissions();
+      this.toggleArMode();
     });
     const syncScaleUi = (scale) => {
       const pct = Math.round(scale * 100);
@@ -315,24 +318,18 @@ export class AppController {
     );
   }
 
-  async _ensureArStarted() {
-    if (this._arInitialized) return;
-    if (this._arInitPromise) return this._arInitPromise;
+  async _ensureSceneReady() {
+    if (this._sceneInitialized) return;
+    if (this._sceneInitPromise) return this._sceneInitPromise;
 
-    this._arInitPromise = (async () => {
-      const { arCanvasContainer, arVideo, radarDrawer } = this.hudView.els;
+    this._sceneInitPromise = (async () => {
+      const { arCanvasContainer } = this.hudView.els;
       if (!this.THREE) {
-        // Офлайн без Three.js — автоматически показываем 2D-радар
-        radarDrawer?.classList.remove('hidden');
-        this._arInitialized = true;
+        this._sceneInitialized = true;
         return;
       }
 
       await this.sceneRenderer.init(arCanvasContainer);
-      await this.arController.initAuto(arVideo, this.sceneRenderer.getSceneRoot(), {
-        THREE: this.THREE,
-        sceneRenderer: this.sceneRenderer,
-      });
 
       if (!this._resizeBound) {
         this._resizeBound = true;
@@ -342,10 +339,27 @@ export class AppController {
         });
       }
 
-      this._arInitialized = true;
+      this._sceneInitialized = true;
     })();
 
-    return this._arInitPromise;
+    return this._sceneInitPromise;
+  }
+
+  _startArTrackingInBackground() {
+    if (this._arInitialized || this._arInitPromise || !this.THREE) return;
+
+    const { arVideo } = this.hudView.els;
+    this._arInitPromise = this.arController
+      .initAuto(arVideo, this.sceneRenderer.getSceneRoot(), {
+        THREE: this.THREE,
+        sceneRenderer: this.sceneRenderer,
+      })
+      .then(() => {
+        this._arInitialized = true;
+      })
+      .catch((err) => {
+        console.warn('[AR init error]', err);
+      });
   }
 
   _handleBoardHover(screenX, screenY) {
@@ -384,14 +398,13 @@ export class AppController {
       this._renderDraftPlacement();
     } else if (view.phase === GamePhase.BATTLE || view.phase === GamePhase.FINISHED) {
       this.hudView.setScreen('game');
-      await this._ensureArStarted();
+      this.hudView.renderBattleHud(view, this._getNickname());
+      await this._ensureSceneReady();
       this.sceneRenderer.renderState(view);
       if (view.lastShotResult) {
         this.sceneRenderer.playShotEffect(view.lastShotResult);
       }
-      this.hudView.renderBattleHud(view, (x, y) => {
-        this.sessionClient?.fireShot(new Coordinate(x, y));
-      });
+      this._startArTrackingInBackground();
     }
   }
 
@@ -418,6 +431,7 @@ export class AppController {
     const target = this.arController.getMode() === ArMode.SURFACE_AR
       ? ArMode.PSEUDO_AR
       : ArMode.SURFACE_AR;
+    this.hudView.resetArAlertState();
     try {
       await this.arController.switchMode(target);
     } catch (err) {
@@ -433,9 +447,11 @@ export class AppController {
 
   leaveSession() {
     this.arController.activeStrategy?.stop();
+    this.hudView.resetArAlertState();
+    this._sceneInitialized = false;
+    this._sceneInitPromise = null;
     this._arInitialized = false;
     this._arInitPromise = null;
-    this.hudView.els.radarDrawer?.classList.add('hidden');
     this.sessionClient?.disconnect();
     this.sessionClient = null;
     this.currentView = null;

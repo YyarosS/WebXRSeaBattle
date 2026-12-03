@@ -3,6 +3,24 @@ export const ArMode = Object.freeze({
   PSEUDO_AR: 'PSEUDO_AR',
 });
 
+/**
+ * Запрос разрешений на датчики ориентации/движения для iOS Safari 13+.
+ * Должен вызываться из обработчика пользовательского клика (user gesture).
+ */
+export function requestMotionPermissions() {
+  if (typeof window === 'undefined') return;
+  try {
+    if (typeof window.DeviceOrientationEvent?.requestPermission === 'function') {
+      window.DeviceOrientationEvent.requestPermission().catch(() => {});
+    }
+  } catch { /* ignore */ }
+  try {
+    if (typeof window.DeviceMotionEvent?.requestPermission === 'function') {
+      window.DeviceMotionEvent.requestPermission().catch(() => {});
+    }
+  } catch { /* ignore */ }
+}
+
 export class IArTrackingStrategy {
   async start(_video, _root, _ctx) { throw new Error('Not implemented'); }
   stop() { throw new Error('Not implemented'); }
@@ -25,32 +43,53 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
     this._resizeHandler = null;
     this._running = false;
     this._tracking = false;
-    this._baseScale = 0.28;
+    this._baseScale = 0.24;
     this.userScale = 1;
     this._listeners = [];
   }
 
-  _waitForXr8(timeoutMs = 15000) {
-    if (typeof window !== 'undefined' && window.XR8) {
-      return Promise.resolve(window.XR8);
+  async _waitForXr8(timeoutMs = 15000) {
+    let XR8 = typeof window !== 'undefined' ? window.XR8 : null;
+
+    if (!XR8) {
+      XR8 = await new Promise((resolve, reject) => {
+        let settled = false;
+        const done = (ok, val) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          clearInterval(poll);
+          window.removeEventListener('xrloaded', onLoaded);
+          window.removeEventListener('XRloaded', onLoaded);
+          if (ok) resolve(val);
+          else reject(val);
+        };
+
+        const onLoaded = () => {
+          if (window.XR8) done(true, window.XR8);
+        };
+
+        const timer = setTimeout(() => {
+          done(false, new Error('8th Wall XR8 не загрузился (таймаут)'));
+        }, timeoutMs);
+
+        const poll = setInterval(() => {
+          if (window.XR8) done(true, window.XR8);
+        }, 150);
+
+        window.addEventListener('xrloaded', onLoaded, { once: true });
+        window.addEventListener('XRloaded', onLoaded, { once: true });
+      });
     }
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        window.removeEventListener('xrloaded', onLoaded);
-        reject(new Error('8th Wall XR8 не загрузился (таймаут)'));
-      }, timeoutMs);
 
-      const onLoaded = () => {
-        clearTimeout(timer);
-        if (window.XR8) {
-          resolve(window.XR8);
-        } else {
-          reject(new Error('8th Wall XR8 недоступен после xrloaded'));
-        }
-      };
+    if (!XR8.XrController && typeof XR8.loadChunk === 'function') {
+      await XR8.loadChunk('slam');
+    }
+    if (!XR8.XrController) {
+      throw new Error('8th Wall SLAM-модуль (XrController) недоступен');
+    }
 
-      window.addEventListener('xrloaded', onLoaded, { once: true });
-    });
+    return XR8;
   }
 
   async start(video, root, { THREE = null, sceneRenderer = null } = {}) {
@@ -67,9 +106,6 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
     this._sceneRoot = root;
     this._tracking = false;
 
-    // Скрываем обычный <video>, так как 8th Wall рисует поток камеры на свой WebGL-canvas
-    video.style.display = 'none';
-
     const hostEl = video.parentElement;
     const canvas = document.createElement('canvas');
     canvas.className = 'xr8-canvas';
@@ -79,6 +115,8 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
       const h = hostEl.clientHeight || window.innerHeight || 480;
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
+      canvas.style.width = '100%';
+      canvas.style.height = '100%';
     };
     syncCanvasSize();
     hostEl.appendChild(canvas);
@@ -94,20 +132,26 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
 
     let startSettled = false;
     await new Promise((resolve, reject) => {
+      const startTimer = setTimeout(() => {
+        settleErr(new Error('Таймаут запуска камеры / 8th Wall SLAM'));
+      }, 12000);
+
       const settleOk = () => {
         if (startSettled) return;
         startSettled = true;
+        clearTimeout(startTimer);
         resolve();
       };
       const settleErr = (err) => {
         if (startSettled) return;
         startSettled = true;
+        clearTimeout(startTimer);
         reject(err instanceof Error ? err : new Error(String(err || 'Ошибка запуска 8th Wall')));
       };
 
       const seaBattleModule = {
         name: 'sea-battle-slam',
-        onStart: () => {
+        onStart: ({ canvasWidth, canvasHeight } = {}) => {
           const xrScene = XR8.Threejs.xrScene();
           if (!xrScene) {
             settleErr(new Error('Не удалось получить сцену XR8.Threejs'));
@@ -115,9 +159,17 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
           }
           const { scene, camera, renderer } = xrScene;
 
+          // Важно: updateStyle = false, чтобы на смартфонах с dpr > 1 canvas не выходил за экран
+          renderer.setSize(canvasWidth || canvas.width, canvasHeight || canvas.height, false);
+          canvas.style.width = '100%';
+          canvas.style.height = '100%';
+
           if ('outputColorSpace' in renderer && THREE.SRGBColorSpace) {
             renderer.outputColorSpace = THREE.SRGBColorSpace;
           }
+
+          // Скрываем обычный <video>, так как 8th Wall рисует поток камеры на свой WebGL-canvas
+          video.style.display = 'none';
 
           // Освещение для 3D-моделей кораблей и поля
           const hemi = new THREE.HemisphereLight(0xdaf7ff, 0x1a2844, 1.25);
@@ -127,15 +179,17 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
           rim.position.set(-5, 4, -4);
           scene.add(hemi, dir, rim);
 
-          // Начальная высота камеры над плоскостью стола (y = 0)
-          camera.position.set(0, 1.35, 0);
+          // Начальная позиция и наклон камеры над столом (y = 0), чтобы поля были в центре экрана
+          camera.position.set(0, 1.15, 0);
+          camera.rotation.set(-0.48, 0, 0);
+          camera.updateMatrixWorld(true);
           XR8.XrController.updateCameraProjectionMatrix({
             origin: camera.position,
             facing: camera.quaternion,
           });
 
           if (root) {
-            root.position.set(0, 0, -1.65);
+            root.position.set(0, 0, -1.85);
             root.rotation.set(0, 0, 0);
             root.scale.setScalar(this._baseScale * this.userScale);
             root.visible = true;
@@ -146,6 +200,21 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
           this._running = true;
           this._setTracking(true);
           settleOk();
+        },
+        onCanvasSizeChange: ({ canvasWidth, canvasHeight } = {}) => {
+          const xrScene = XR8.Threejs.xrScene();
+          if (xrScene?.renderer && canvasWidth && canvasHeight) {
+            xrScene.renderer.setSize(canvasWidth, canvasHeight, false);
+          }
+          if (this._canvas) {
+            this._canvas.style.width = '100%';
+            this._canvas.style.height = '100%';
+          }
+        },
+        onCameraStatusChange: ({ status, reason } = {}) => {
+          if (status === 'failed') {
+            settleErr(new Error(reason ? `Камера: ${reason}` : 'Нет доступа к камере'));
+          }
         },
         onUpdate: ({ processCpuResult }) => {
           const status = processCpuResult?.reality?.trackingStatus;
@@ -168,6 +237,7 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
         XR8.run({
           canvas,
           allowedDevices: XR8.XrConfig.device().ANY,
+          cameraConfig: { direction: XR8.XrConfig.camera().BACK },
         });
       } catch (err) {
         settleErr(err);
@@ -260,6 +330,9 @@ export class PseudoArCameraTracker extends IArTrackingStrategy {
   async start(video, root, { sceneRenderer = null } = {}) {
     this.videoElement = video;
     this._sceneRoot = root;
+    if (video) {
+      video.style.display = '';
+    }
     sceneRenderer?.setExternalRenderActive(false, null);
     sceneRenderer?.resetCameraToDefault?.();
     if (this._sceneRoot) {
@@ -352,6 +425,7 @@ export class ArModeController {
     this._root = null;
     this._ctx = {};
     this._listeners = [];
+    this._switching = false;
   }
 
   onTrackingChange(cb) {
@@ -378,17 +452,24 @@ export class ArModeController {
   }
 
   async switchMode(mode) {
-    if (this.activeStrategy) {
-      this.activeStrategy.stop();
+    if (this._switching) return;
+    this._switching = true;
+    try {
+      if (this.activeStrategy) {
+        this.activeStrategy.stop();
+        this.activeStrategy = null;
+      }
+      if (mode === ArMode.SURFACE_AR) {
+        this.lastError = '';
+      }
+      const next = mode === ArMode.SURFACE_AR ? this.surfaceTracker : this.pseudoTracker;
+      await next.start(this._video, this._root, this._ctx);
+      this.activeStrategy = next;
+      this.currentMode = next.getMode();
+      this._listeners.forEach((cb) => cb(this.currentMode, this.isTracking(), this.lastError));
+    } finally {
+      this._switching = false;
     }
-    if (mode === ArMode.SURFACE_AR) {
-      this.lastError = '';
-    }
-    const next = mode === ArMode.SURFACE_AR ? this.surfaceTracker : this.pseudoTracker;
-    await next.start(this._video, this._root, this._ctx);
-    this.activeStrategy = next;
-    this.currentMode = next.getMode();
-    this._listeners.forEach((cb) => cb(this.currentMode, this.isTracking(), this.lastError));
   }
 
   async fallbackToPseudoAr() {
