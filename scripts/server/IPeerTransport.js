@@ -262,3 +262,141 @@ export class BroadcastChannelTransport extends IPeerTransport {
     }
   }
 }
+
+const DEFAULT_MQTT_BROKERS = [
+  'wss://broker.emqx.io:8084/mqtt',
+  'wss://broker.hivemq.com:8884/mqtt',
+  'wss://test.mosquitto.org:8081/mqtt',
+];
+
+const MQTT_TOPIC_PREFIX = 'webxr-seabattle/v1/inbox/';
+
+/**
+ * Сетевой транспорт поверх MQTT over WebSockets (WSS) — работает на ПК и смартфонах
+ * без проблем с NAT и при недоступности публичного сервера 0.peerjs.com.
+ */
+export class MqttRelayTransport extends IPeerTransport {
+  constructor(brokers = DEFAULT_MQTT_BROKERS) {
+    super();
+    this.brokers = brokers;
+    this.client = null;
+    this._localPeerId = '';
+    this._messageHandlers = [];
+    this._disconnectHandlers = [];
+  }
+
+  _requireMqtt() {
+    const mqttLib = typeof window !== 'undefined' ? window.mqtt : null;
+    if (!mqttLib || typeof mqttLib.connect !== 'function') {
+      throw new Error('MQTT-клиент не загружен. Проверьте интернет или включите «Локальный режим».');
+    }
+    return mqttLib;
+  }
+
+  _connectToBroker(brokerUrl, localPeerId, timeoutMs = 6000) {
+    const mqttLib = this._requireMqtt();
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const clientId = `sb_${localPeerId}_${Math.random().toString(36).slice(2, 7)}`;
+      const client = mqttLib.connect(brokerUrl, {
+        clientId,
+        clean: true,
+        connectTimeout: timeoutMs,
+        reconnectPeriod: 0,
+      });
+
+      const done = (fn, arg) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn(arg);
+      };
+
+      const timer = setTimeout(() => {
+        try { client.end(true); } catch { /* ignore */ }
+        done(reject, new Error(`Таймаут брокера ${brokerUrl}`));
+      }, timeoutMs);
+
+      client.on('connect', () => {
+        const inboxTopic = `${MQTT_TOPIC_PREFIX}${localPeerId}`;
+        client.subscribe(inboxTopic, { qos: 1 }, (err) => {
+          if (err) {
+            try { client.end(true); } catch { /* ignore */ }
+            done(reject, err);
+            return;
+          }
+          done(resolve, client);
+        });
+      });
+
+      client.on('error', (err) => {
+        if (!settled) {
+          try { client.end(true); } catch { /* ignore */ }
+          done(reject, err);
+        }
+      });
+    });
+  }
+
+  async _open(localPeerId) {
+    this._localPeerId = localPeerId;
+    let lastErr = null;
+    for (const brokerUrl of this.brokers) {
+      try {
+        this.client = await this._connectToBroker(brokerUrl, localPeerId);
+        break;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+
+    if (!this.client) {
+      throw new Error(
+        `Не удалось подключиться к сетевому серверу (${lastErr?.message || 'нет ответа'}). Проверьте интернет или включите «Локальный режим».`,
+      );
+    }
+
+    this.client.on('message', (_topic, payloadBuf) => {
+      try {
+        const text = typeof payloadBuf === 'string' ? payloadBuf : payloadBuf.toString();
+        const envelope = JSON.parse(text);
+        if (!envelope || envelope.from === this._localPeerId) return;
+        this._messageHandlers.forEach((cb) => cb(envelope.from, envelope.msg));
+      } catch {
+        // Игнорируем некорректные пакеты
+      }
+    });
+  }
+
+  async host(peerId) {
+    await this._open(peerId);
+  }
+
+  async connect(peerId) {
+    const guestId = `guest-${Math.random().toString(36).slice(2, 9)}`;
+    await this._open(guestId);
+    this._remotePeerId = peerId;
+  }
+
+  send(peerId, msg) {
+    if (!this.client || !this.client.connected) return;
+    const topic = `${MQTT_TOPIC_PREFIX}${peerId}`;
+    const payload = JSON.stringify({ from: this._localPeerId, msg });
+    this.client.publish(topic, payload, { qos: 1 });
+  }
+
+  onMessage(cb) {
+    this._messageHandlers.push(cb);
+  }
+
+  onDisconnect(cb) {
+    this._disconnectHandlers.push(cb);
+  }
+
+  close() {
+    if (this.client) {
+      try { this.client.end(true); } catch { /* ignore */ }
+      this.client = null;
+    }
+  }
+}

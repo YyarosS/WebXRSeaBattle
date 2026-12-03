@@ -3,7 +3,7 @@ import { Coordinate } from '../game/Coordinate.js';
 import { Ship } from '../game/Ship.js';
 import { Board } from '../game/Board.js';
 import { FleetRules } from '../game/FleetRules.js';
-import { PeerJsTransport, BroadcastChannelTransport } from '../server/IPeerTransport.js';
+import { MqttRelayTransport, PeerJsTransport, BroadcastChannelTransport } from '../server/IPeerTransport.js';
 import { LocalFileHistoryRepository } from '../server/BattleHistoryRepository.js';
 import { HostGameSession } from '../server/HostGameSession.js';
 import { LocalHostClientAdapter, PeerSessionClient } from './IGameSessionClient.js';
@@ -56,8 +56,16 @@ export class AppController {
   }
 
   _createTransport() {
-    const useLocal = Boolean(this.hudView.els.transportToggle?.checked) || typeof window.Peer === 'undefined';
-    return useLocal ? new BroadcastChannelTransport() : new PeerJsTransport();
+    if (this.hudView.els.transportToggle?.checked) {
+      return new BroadcastChannelTransport();
+    }
+    if (typeof window.mqtt !== 'undefined') {
+      return new MqttRelayTransport();
+    }
+    if (typeof window.Peer !== 'undefined') {
+      return new PeerJsTransport();
+    }
+    return new BroadcastChannelTransport();
   }
 
   _bindUiEvents() {
