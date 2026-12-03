@@ -21,7 +21,6 @@ export class HudView {
 
     this.els = {
       nicknameInput: doc.getElementById('input-nickname'),
-      transportToggle: doc.getElementById('toggle-local-transport'),
       btnCreateRoom: doc.getElementById('btn-create-room'),
       btnShowJoin: doc.getElementById('btn-show-join'),
       btnJoinBattle: doc.getElementById('btn-join-battle'),
@@ -34,6 +33,7 @@ export class HudView {
       sessionCodeBlock: doc.getElementById('session-code-block'),
       sessionCodeValue: doc.getElementById('session-code-value'),
       placementGrid: doc.getElementById('placement-grid'),
+      placementDock: doc.getElementById('placement-dock'),
       btnAutoPlace: doc.getElementById('btn-auto-place'),
       btnRotateShip: doc.getElementById('btn-rotate-ship'),
       btnClearBoard: doc.getElementById('btn-clear-board'),
@@ -91,26 +91,131 @@ export class HudView {
 
     if (!oppStatus.joined) {
       this.els.opponentCard.dataset.state = 'empty';
+      this.els.opponentCard.dataset.active = 'false';
       this.els.opponentStatus.textContent = 'Ожидание соперника...';
     } else if (!oppStatus.ready) {
       this.els.opponentCard.dataset.state = 'joined';
-      this.els.opponentStatus.textContent = `${oppStatus.nickname || 'Соперник'} в комнате`;
+      this.els.opponentCard.dataset.active = 'false';
+      this.els.opponentStatus.textContent = `${oppStatus.nickname || 'Соперник'} (расставляет флот)`;
     } else {
       this.els.opponentCard.dataset.state = 'ready';
+      this.els.opponentCard.dataset.active = 'true';
       this.els.opponentStatus.textContent = `${oppStatus.nickname || 'Соперник'} готов`;
     }
   }
 
-  renderPlacementHud(ready, oppReady, grid, onCellClick, hintText = '') {
+  renderPlacementHud({
+    ready = false,
+    grid = null,
+    remainingShips = [],
+    orientation = 'HORIZONTAL',
+    onDockPointerDown = null,
+    onGridPointerDown = null,
+  } = {}) {
+    const remaining = remainingShips.length;
+
     if (this.els.btnReady) {
-      this.els.btnReady.textContent = ready ? 'Готов ✓' : 'Готов';
-      this.els.btnReady.classList.toggle('btn--ready-active', ready);
+      this.els.btnReady.disabled = remaining > 0;
+      this.els.btnReady.textContent = ready && remaining === 0 ? 'Отмена' : 'Готово';
+      this.els.btnReady.classList.toggle('btn--ready-active', ready && remaining === 0);
     }
-    if (this.els.placementHint && hintText) {
-      this.els.placementHint.textContent = hintText;
+    if (this.els.btnAutoPlace) this.els.btnAutoPlace.disabled = ready;
+    if (this.els.btnRotateShip) {
+      this.els.btnRotateShip.disabled = ready;
+      this.els.btnRotateShip.textContent =
+        orientation === 'HORIZONTAL' ? 'Повернуть: Гориз.' : 'Повернуть: Вертик.';
     }
+    if (this.els.btnClearBoard) this.els.btnClearBoard.disabled = ready;
+
+    if (this.els.placementHint) {
+      if (remaining > 0) {
+        this.els.placementHint.textContent = `Осталось расположить кораблей: ${remaining}`;
+      } else if (ready) {
+        this.els.placementHint.textContent = 'Вы готовы — ожидание соперника...';
+      } else {
+        this.els.placementHint.textContent = 'Все корабли расставлены — нажмите «Готово»';
+      }
+    }
+
     if (this.els.placementGrid && grid) {
-      this._renderGrid(this.els.placementGrid, grid, onCellClick, true);
+      this._renderPlacementGrid(this.els.placementGrid, grid, ready ? null : onGridPointerDown);
+    }
+
+    if (this.els.placementDock) {
+      this._renderShipDock(this.els.placementDock, remainingShips, ready ? null : onDockPointerDown);
+    }
+  }
+
+  _renderPlacementGrid(container, grid, onCellPointerDown) {
+    container.innerHTML = '';
+    for (let y = 0; y < grid.length; y += 1) {
+      for (let x = 0; x < grid[y].length; x += 1) {
+        const state = grid[y][x];
+        const cell = this.doc.createElement('button');
+        cell.type = 'button';
+        cell.className = 'grid-cell';
+        cell.dataset.state = state.toLowerCase();
+        cell.dataset.x = String(x);
+        cell.dataset.y = String(y);
+        cell.setAttribute('aria-label', `Клетка ${x + 1}, ${y + 1}`);
+        if (onCellPointerDown && state === CellState.SHIP) {
+          cell.classList.add('grid-cell--draggable');
+          cell.addEventListener('pointerdown', (e) => onCellPointerDown(e, x, y));
+        }
+        container.appendChild(cell);
+      }
+    }
+  }
+
+  _renderShipDock(container, remainingShips, onDockPointerDown) {
+    container.innerHTML = '';
+    if (remainingShips.length === 0) {
+      const empty = this.doc.createElement('p');
+      empty.className = 'ship-dock__empty';
+      empty.textContent = 'Все корабли на поле';
+      container.appendChild(empty);
+      return;
+    }
+
+    remainingShips.forEach((size, idx) => {
+      const item = this.doc.createElement('div');
+      item.className = 'dock-ship';
+      item.dataset.size = String(size);
+      item.dataset.idx = String(idx);
+      item.setAttribute('role', 'button');
+      item.setAttribute('aria-label', `${size}-палубный корабль`);
+      if (!onDockPointerDown) {
+        item.classList.add('dock-ship--disabled');
+      } else {
+        item.addEventListener('pointerdown', (e) => onDockPointerDown(e, size));
+      }
+
+      for (let i = 0; i < size; i += 1) {
+        const seg = this.doc.createElement('span');
+        seg.className = 'dock-ship__cell';
+        item.appendChild(seg);
+      }
+      container.appendChild(item);
+    });
+  }
+
+  clearPlacementPreview() {
+    if (!this.els.placementGrid) return;
+    const prev = this.els.placementGrid.querySelectorAll('.grid-cell--preview-valid, .grid-cell--preview-invalid');
+    prev.forEach((el) => {
+      el.classList.remove('grid-cell--preview-valid', 'grid-cell--preview-invalid');
+    });
+  }
+
+  highlightPlacementPreview(coords, valid) {
+    this.clearPlacementPreview();
+    if (!this.els.placementGrid || !coords) return;
+    const cls = valid ? 'grid-cell--preview-valid' : 'grid-cell--preview-invalid';
+    for (const c of coords) {
+      if (c.x < 0 || c.y < 0 || c.x >= 10 || c.y >= 10) continue;
+      const idx = c.y * 10 + c.x;
+      const cell = this.els.placementGrid.children[idx];
+      if (cell) cell.classList.add(cls);
     }
   }
 

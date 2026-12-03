@@ -21,65 +21,116 @@
   <main class="app">
     <!-- Экран 1: Главное меню -->
     <section id="screen-menu" class="screen">
-      <div class="card menu-card">
-        <header class="brand">
-          <span class="brand__tag">WebAR</span>
-          <h1 class="brand__title">Морской бой</h1>
-        </header>
+      <div class="menu-layout">
+        <div class="card menu-logo-panel" aria-hidden="true">
+          <svg class="menu-logo-svg" viewBox="0 0 220 300" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <!-- AR-рамка по углам -->
+            <path d="M18 46V20H44" stroke="#65DDD6" stroke-width="3" stroke-linecap="round"/>
+            <path d="M202 46V20H176" stroke="#65DDD6" stroke-width="3" stroke-linecap="round"/>
+            <path d="M18 254V280H44" stroke="#65DDD6" stroke-width="3" stroke-linecap="round"/>
+            <path d="M202 254V280H176" stroke="#65DDD6" stroke-width="3" stroke-linecap="round"/>
 
-        <div class="field-group">
-          <label class="join-panel__label" for="input-nickname">Ник игрока</label>
-          <input
-            id="input-nickname"
-            class="input input--plain"
-            type="text"
-            maxlength="32"
-            autocomplete="nickname"
-            placeholder="Капитан"
-          >
+            <!-- Радарные окружности -->
+            <circle cx="110" cy="132" r="76" stroke="#65DDD6" stroke-opacity="0.22" stroke-width="1.5"/>
+            <circle cx="110" cy="132" r="52" stroke="#65DDD6" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="5 5"/>
+            <circle cx="110" cy="132" r="28" stroke="#65DDD6" stroke-opacity="0.45" stroke-width="1.5"/>
+            <line x1="110" y1="48" x2="110" y2="216" stroke="#65DDD6" stroke-opacity="0.2" stroke-width="1.5"/>
+            <line x1="26" y1="132" x2="194" y2="132" stroke="#65DDD6" stroke-opacity="0.2" stroke-width="1.5"/>
+
+            <!-- Сектор радара -->
+            <path d="M110 132L165 79A76 76 0 0 1 186 132Z" fill="url(#radarGrad)"/>
+
+            <!-- Силуэт боевого корабля -->
+            <path d="M44 156H176L164 176H58L44 156Z" fill="#65DDD6"/>
+            <path d="M72 156V138H96V124H126V138H146V156H72Z" fill="#DAFFF4"/>
+            <rect x="106" y="106" width="8" height="18" rx="2" fill="#65DDD6"/>
+            <line x1="110" y1="90" x2="110" y2="106" stroke="#DAFFF4" stroke-width="2.5" stroke-linecap="round"/>
+            <circle cx="110" cy="88" r="3.5" fill="#FF7043"/>
+            <line x1="146" y1="145" x2="168" y2="138" stroke="#DAFFF4" stroke-width="3" stroke-linecap="round"/>
+            <line x1="72" y1="145" x2="54" y2="140" stroke="#DAFFF4" stroke-width="3" stroke-linecap="round"/>
+
+            <!-- Волны -->
+            <path d="M36 188C52 180 68 196 84 188C100 180 116 196 132 188C148 180 164 196 184 188" stroke="#65DDD6" stroke-width="3" stroke-linecap="round"/>
+            <path d="M50 202C64 196 78 208 92 202C106 196 120 208 134 202C148 196 162 208 170 202" stroke="#65DDD6" stroke-opacity="0.5" stroke-width="2.5" stroke-linecap="round"/>
+
+            <!-- Подпись логотипа -->
+            <text x="110" y="246" text-anchor="middle" fill="#DAFFF4" font-size="16" font-weight="700" letter-spacing="3">SEA BATTLE</text>
+            <text x="110" y="266" text-anchor="middle" fill="#65DDD6" font-size="11" font-weight="600" letter-spacing="4">WEBAR</text>
+
+            <defs>
+              <linearGradient id="radarGrad" x1="110" y1="132" x2="180" y2="85" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#65DDD6" stop-opacity="0.42"/>
+                <stop offset="1" stop-color="#65DDD6" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+          </svg>
         </div>
 
-        <div class="menu-actions">
-          <button id="btn-create-room" class="btn btn--primary" type="button">
-            Создать комнату
-          </button>
-          <button id="btn-show-join" class="btn btn--secondary" type="button">
-            Присоединиться к игре
-          </button>
-          <button id="btn-open-history" class="btn btn--ghost" type="button">
-            История боёв
-          </button>
-        </div>
+        <div class="card menu-card">
+          <header class="brand">
+            <span class="brand__tag">WebAR</span>
+            <h1 class="brand__title">Морской бой</h1>
+          </header>
 
-        <label class="transport-toggle">
-          <input id="toggle-local-transport" type="checkbox">
-          <span>Локальный режим (две вкладки без сети)</span>
-        </label>
-
-        <form id="join-panel" class="join-panel hidden" novalidate>
-          <label class="join-panel__label" for="input-session-code">Код сессии</label>
-          <div class="join-panel__row">
+          <div class="field-group">
+            <label class="join-panel__label" for="input-nickname">Ник игрока</label>
             <input
-              id="input-session-code"
-              class="input"
+              id="input-nickname"
+              class="input input--plain"
               type="text"
-              maxlength="8"
-              autocomplete="off"
-              placeholder="Например, A7K3P9"
+              maxlength="32"
+              autocomplete="nickname"
+              placeholder="Капитан"
             >
-            <button id="btn-join-battle" class="btn btn--primary" type="submit">
-              В бой
+          </div>
+
+          <div class="menu-actions">
+            <button id="btn-create-room" class="btn btn--primary" type="button">
+              Создать комнату
+            </button>
+            <button id="btn-show-join" class="btn btn--secondary" type="button">
+              Присоединиться к игре
+            </button>
+            <button id="btn-open-history" class="btn btn--ghost" type="button">
+              История боёв
             </button>
           </div>
-        </form>
 
-        <p id="join-error" class="form-error hidden" role="alert"></p>
+          <form id="join-panel" class="join-panel hidden" novalidate>
+            <label class="join-panel__label" for="input-session-code">Код сессии</label>
+            <div class="join-panel__row">
+              <input
+                id="input-session-code"
+                class="input"
+                type="text"
+                maxlength="8"
+                autocomplete="off"
+                placeholder="Например, A7K3P9"
+              >
+              <button id="btn-join-battle" class="btn btn--primary" type="submit">
+                В бой
+              </button>
+            </div>
+          </form>
+
+          <p id="join-error" class="form-error hidden" role="alert"></p>
+        </div>
       </div>
     </section>
 
     <!-- Экран 2: Расстановка кораблей -->
     <section id="screen-placement" class="screen hidden">
       <div class="card placement-card">
+        <div id="opponent-card" class="battle-player battle-player--opponent placement-opponent" data-state="empty">
+          <span id="opponent-status" class="battle-player__name">Ожидание соперника...</span>
+          <div id="opponent-avatar" class="battle-player__avatar" aria-hidden="true">
+            <svg class="icon-person" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="24" cy="15" r="8" fill="currentColor" />
+              <path d="M10 40C10 32.268 16.268 26 24 26C31.732 26 38 32.268 38 40" fill="currentColor" />
+            </svg>
+          </div>
+        </div>
+
         <header class="placement-header">
           <button id="btn-back-menu" class="btn btn--ghost" type="button">
             ← В меню
@@ -95,31 +146,22 @@
           <div class="placement-stage">
             <div class="placement-toolbar">
               <button id="btn-auto-place" class="btn btn--tiny" type="button">Случайно</button>
-              <button id="btn-rotate-ship" class="btn btn--tiny" type="button">Повернуть</button>
+              <button id="btn-rotate-ship" class="btn btn--tiny" type="button">Повернуть: Гориз.</button>
               <button id="btn-clear-board" class="btn btn--tiny" type="button">Очистить</button>
             </div>
-            <p id="placement-hint" class="placement-hint">Расставьте 10 кораблей на поле 10×10</p>
+            <p id="placement-hint" class="placement-hint">Осталось расположить кораблей: 10</p>
             <div id="placement-grid" class="board-grid" aria-label="Поле расстановки 10 на 10"></div>
           </div>
 
-          <aside id="opponent-card" class="opponent-card" data-state="empty">
-            <span class="opponent-card__title">Соперник</span>
-            <div class="opponent-slot">
-              <div id="opponent-avatar" class="opponent-avatar" aria-hidden="true">
-                <svg class="icon-person" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <circle cx="24" cy="15" r="8" fill="currentColor" />
-                  <path d="M10 40C10 32.268 16.268 26 24 26C31.732 26 38 32.268 38 40" fill="currentColor" />
-                </svg>
-                <span class="ready-badge" aria-hidden="true">✓</span>
-              </div>
-              <p id="opponent-status" class="opponent-status">Ожидание соперника...</p>
-            </div>
+          <aside class="ship-dock-panel">
+            <span class="ship-dock-panel__title">Корабли (перетащите на поле)</span>
+            <div id="placement-dock" class="ship-dock" aria-label="Док кораблей"></div>
           </aside>
         </div>
 
         <footer class="placement-footer">
-          <button id="btn-ready" class="btn btn--primary btn--large" type="button">
-            Готов
+          <button id="btn-ready" class="btn btn--primary btn--large" type="button" disabled>
+            Готово
           </button>
         </footer>
       </div>
