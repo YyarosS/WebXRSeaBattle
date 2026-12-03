@@ -22,6 +22,9 @@ export class MindArMarkerTracker extends IArTrackingStrategy {
     this.anchor = null;
     this._mindarContainer = null;
     this._sceneRenderer = null;
+    this._sceneRoot = null;
+    this._baseScale = 0.32;
+    this.userScale = 1;
     this._tracking = false;
     this._listeners = [];
   }
@@ -78,11 +81,13 @@ export class MindArMarkerTracker extends IArTrackingStrategy {
 
     const anchorObj = this.mindarThree.addAnchor(0);
     this.anchor = anchorObj.group;
+    this._sceneRoot = root;
 
     if (root) {
       root.position.set(0, 0, 0);
-      root.scale.setScalar(0.32);
-      root.rotation.set(Math.PI / 2, 0, 0);
+      root.scale.setScalar(this._baseScale * this.userScale);
+      // Поля лежат в плоскости XZ: без поворота по X они горизонтальны при трекинге вертикального маркера
+      root.rotation.set(0, 0, 0);
       this.anchor.add(root);
     }
 
@@ -122,6 +127,18 @@ export class MindArMarkerTracker extends IArTrackingStrategy {
     this._mindarContainer = null;
     this._sceneRenderer?.setExternalRenderActive(false, null);
     this._tracking = false;
+  }
+
+  setScale(factor) {
+    this.userScale = Math.max(0.4, Math.min(2.5, factor));
+    if (this._sceneRoot) {
+      this._sceneRoot.scale.setScalar(this._baseScale * this.userScale);
+    }
+    return this.userScale;
+  }
+
+  getScale() {
+    return this.userScale;
   }
 
   isTracking() {
@@ -189,9 +206,19 @@ export class PseudoArCameraTracker extends IArTrackingStrategy {
     this.boardYaw += dx * 0.006;
     this.boardPitch = Math.max(-0.35, Math.min(1.15, this.boardPitch + dy * 0.006));
     if (pinch) {
-      this.boardScale = Math.max(0.55, Math.min(2.2, this.boardScale + pinch * 0.003));
+      this.boardScale = Math.max(0.4, Math.min(2.5, this.boardScale + pinch * 0.003));
     }
     this._applyTransform();
+  }
+
+  setScale(factor) {
+    this.boardScale = Math.max(0.4, Math.min(2.5, factor));
+    this._applyTransform();
+    return this.boardScale;
+  }
+
+  getScale() {
+    return this.boardScale;
   }
 
   stop() {
@@ -275,5 +302,26 @@ export class ArModeController {
 
   isTracking() {
     return this.activeStrategy ? this.activeStrategy.isTracking() : false;
+  }
+
+  setScale(factor) {
+    const clamped = Math.max(0.4, Math.min(2.5, factor));
+    this.markerTracker.userScale = clamped;
+    this.pseudoTracker.boardScale = clamped;
+    if (this.activeStrategy && typeof this.activeStrategy.setScale === 'function') {
+      this.activeStrategy.setScale(clamped);
+    }
+    return clamped;
+  }
+
+  adjustScale(delta) {
+    return this.setScale(this.getScale() + delta);
+  }
+
+  getScale() {
+    if (this.activeStrategy && typeof this.activeStrategy.getScale === 'function') {
+      return this.activeStrategy.getScale();
+    }
+    return this.markerTracker.userScale;
   }
 }
