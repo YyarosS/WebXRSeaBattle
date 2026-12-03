@@ -16,6 +16,7 @@ const SHIP_QUEUE = [4, 3, 3, 2, 2, 2, 1, 1, 1, 1];
 
 export class AppController {
   constructor({ THREE = null, GLTFLoader = null, doc = document } = {}) {
+    this.THREE = THREE;
     this.sessionClient = null;
     this.arController = new ArModeController();
     this.sceneRenderer = new BattleSceneRenderer(THREE, GLTFLoader);
@@ -29,6 +30,8 @@ export class AppController {
     this._placementOrientation = Orientation.HORIZONTAL;
     this._sessionCode = '';
     this._arInitialized = false;
+    this._arInitPromise = null;
+    this._resizeBound = false;
   }
 
   async init() {
@@ -111,6 +114,9 @@ export class AppController {
     });
 
     els.btnToggleAr?.addEventListener('click', () => this.toggleArMode());
+    els.btnToggleRadar?.addEventListener('click', () => {
+      els.radarDrawer?.classList.toggle('hidden');
+    });
     els.btnBackMenu?.addEventListener('click', () => this.leaveSession());
     els.btnGameExit?.addEventListener('click', () => this.leaveSession());
     els.btnSummaryMenu?.addEventListener('click', () => this.leaveSession());
@@ -120,23 +126,37 @@ export class AppController {
       this.sessionClient?.requestRematch();
     });
 
-    els.arCanvasContainer?.addEventListener('click', (e) => {
-      this.handleBoardTap(e.clientX, e.clientY);
-    });
-
-    // Жесты поворота/масштаба для псевдо-AR
+    // Разделяем вращение сцены (drag) и прицельный выстрел (tap/click) + 3D-прицел при наведении
     let dragStart = null;
+    let totalDragDist = 0;
     els.arCanvasContainer?.addEventListener('pointerdown', (e) => {
       dragStart = { x: e.clientX, y: e.clientY };
+      totalDragDist = 0;
     });
     els.arCanvasContainer?.addEventListener('pointermove', (e) => {
-      if (!dragStart || this.arController.getMode() !== ArMode.PSEUDO_AR) return;
-      const dx = e.clientX - dragStart.x;
-      const dy = e.clientY - dragStart.y;
-      dragStart = { x: e.clientX, y: e.clientY };
-      this.arController.pseudoTracker.handleGesture(dx, dy, 0);
+      if (dragStart) {
+        const dx = e.clientX - dragStart.x;
+        const dy = e.clientY - dragStart.y;
+        totalDragDist += Math.hypot(dx, dy);
+        dragStart = { x: e.clientX, y: e.clientY };
+        if (this.arController.getMode() === ArMode.PSEUDO_AR) {
+          this.arController.pseudoTracker.handleGesture(dx, dy, 0);
+        }
+        return;
+      }
+      this._handleBoardHover(e.clientX, e.clientY);
     });
-    els.arCanvasContainer?.addEventListener('pointerup', () => { dragStart = null; });
+    els.arCanvasContainer?.addEventListener('pointerup', (e) => {
+      const wasTap = dragStart && totalDragDist < 8;
+      dragStart = null;
+      if (wasTap) {
+        this.handleBoardTap(e.clientX, e.clientY);
+      }
+    });
+    els.arCanvasContainer?.addEventListener('pointerleave', () => {
+      dragStart = null;
+      this.sceneRenderer.setHoverCell(null);
+    });
     els.arCanvasContainer?.addEventListener('wheel', (e) => {
       if (this.arController.getMode() !== ArMode.PSEUDO_AR) return;
       this.arController.pseudoTracker.handleGesture(0, 0, -Math.sign(e.deltaY) * 15);
@@ -218,10 +238,58 @@ export class AppController {
 
   async _ensureArStarted() {
     if (this._arInitialized) return;
-    this._arInitialized = true;
-    const { arCanvasContainer, arVideo } = this.hudView.els;
-    this.sceneRenderer.init(arCanvasContainer);
-    await this.arController.initAuto(arVideo, this.sceneRenderer.getSceneRoot());
+    if (this._arInitPromise) return this._arInitPromise;
+
+    this._arInitPromise = (async () => {
+      const { arCanvasContainer, arVideo, radarDrawer } = this.hudView.els;
+      if (!this.THREE) {
+        // Офлайн без Three.js — автоматически показываем 2D-радар
+        radarDrawer?.classList.remove('hidden');
+        this._arInitialized = true;
+        return;
+      }
+
+      await this.sceneRenderer.init(arCanvasContainer);
+      await this.arController.initAuto(arVideo, this.sceneRenderer.getSceneRoot(), {
+        THREE: this.THREE,
+        sceneRenderer: this.sceneRenderer,
+      });
+
+      if (!this._resizeBound) {
+        this._resizeBound = true;
+        window.addEventListener('resize', () => {
+          const el = this.hudView.els.arCanvasContainer;
+          if (el) this.sceneRenderer.resize(el.clientWidth, el.clientHeight);
+        });
+      }
+
+      this._arInitialized = true;
+    })();
+
+    return this._arInitPromise;
+  }
+
+  _handleBoardHover(screenX, screenY) {
+    if (!this.currentView || this.currentView.phase !== GamePhase.BATTLE) {
+      this.sceneRenderer.setHoverCell(null);
+      return;
+    }
+    if (this.currentView.currentTurnPlayerId !== this.currentView.selfPlayerId) {
+      this.sceneRenderer.setHoverCell(null);
+      return;
+    }
+    const container = this.hudView.els.arCanvasContainer;
+    const camera = this.sceneRenderer.getActiveCamera();
+    if (!container || !camera) return;
+
+    const coord = this.raycaster.pickCell(
+      screenX,
+      screenY,
+      camera,
+      this.sceneRenderer.getEnemyGridMeshes(),
+      container.getBoundingClientRect(),
+    );
+    this.sceneRenderer.setHoverCell(coord);
   }
 
   async _onStateUpdate(view) {
@@ -252,12 +320,13 @@ export class AppController {
     if (!this.currentView || this.currentView.phase !== GamePhase.BATTLE) return;
     if (this.currentView.currentTurnPlayerId !== this.currentView.selfPlayerId) return;
     const container = this.hudView.els.arCanvasContainer;
-    if (!container || !this.sceneRenderer.camera) return;
+    const camera = this.sceneRenderer.getActiveCamera();
+    if (!container || !camera) return;
 
     const coord = this.raycaster.pickCell(
       screenX,
       screenY,
-      this.sceneRenderer.camera,
+      camera,
       this.sceneRenderer.getEnemyGridMeshes(),
       container.getBoundingClientRect(),
     );
@@ -283,6 +352,10 @@ export class AppController {
   }
 
   leaveSession() {
+    this.arController.activeStrategy?.stop();
+    this._arInitialized = false;
+    this._arInitPromise = null;
+    this.hudView.els.radarDrawer?.classList.add('hidden');
     this.sessionClient?.disconnect();
     this.sessionClient = null;
     this.currentView = null;

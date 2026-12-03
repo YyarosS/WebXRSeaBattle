@@ -8,8 +8,8 @@ async function bootstrap() {
     THREE = await import('three');
     const gltfMod = await import('three/addons/loaders/GLTFLoader.js');
     GLTFLoader = gltfMod.GLTFLoader;
-  } catch {
-    // Офлайн-режим: 2D-тактический интерфейс продолжит работу даже без CDN Three.js
+  } catch (err) {
+    console.warn('Не удалось загрузить Three.js/GLTFLoader:', err);
   }
 
   const app = new AppController({ THREE, GLTFLoader });

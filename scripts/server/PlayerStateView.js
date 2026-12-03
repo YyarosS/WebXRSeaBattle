@@ -7,6 +7,7 @@ export class PlayerStateView {
     opponentNickname = '',
     ownBoardGrid = [],
     ownShips = [],
+    sunkOpponentShips = [],
     trackingGrid = [],
     stateVersion = 0,
     selfPlayerId = '',
@@ -20,6 +21,7 @@ export class PlayerStateView {
     this.opponentNickname = opponentNickname;
     this.ownBoardGrid = ownBoardGrid;
     this.ownShips = ownShips;
+    this.sunkOpponentShips = sunkOpponentShips;
     this.trackingGrid = trackingGrid;
     this.stateVersion = stateVersion;
     this.selfPlayerId = selfPlayerId;

@@ -12,12 +12,15 @@ export class ShipModelLoader {
     this.THREE = THREE;
     this.gltfLoader = GLTFLoader ? new GLTFLoader() : null;
     this.modelCache = new Map();
+    this._preloadPromise = null;
   }
 
-  async preloadModels() {
-    if (!this.gltfLoader) return;
+  preloadModels() {
+    if (!this.gltfLoader) return Promise.resolve();
+    if (this._preloadPromise) return this._preloadPromise;
+
     const entries = Object.entries(MODEL_PATHS);
-    await Promise.all(
+    this._preloadPromise = Promise.all(
       entries.map(([size, url]) =>
         new Promise((resolve) => {
           this.gltfLoader.load(
@@ -27,37 +30,119 @@ export class ShipModelLoader {
               resolve();
             },
             undefined,
-            () => resolve(), // при отсутствии .glb используем процедурную модель
+            () => resolve(),
           );
         }),
       ),
     );
+    return this._preloadPromise;
   }
 
-  createShipMesh(ship, cellSize = 0.22) {
+  _getTemplate(size) {
+    if (this.modelCache.has(size)) return this.modelCache.get(size);
+    // Если нет отдельной модели для 4-палубного корабля, используем 3-палубный с масштабированием
+    if (size === 4 && this.modelCache.has(3)) return this.modelCache.get(3);
+    for (let s = size; s >= 1; s -= 1) {
+      if (this.modelCache.has(s)) return this.modelCache.get(s);
+    }
+    return null;
+  }
+
+  createShipMesh(ship, cellSize = 0.22, { sunk = false, isEnemy = false } = {}) {
     const THREE = this.THREE;
     if (!THREE) return null;
 
-    const cached = this.modelCache.get(ship.size);
-    let mesh;
+    const wrapper = new THREE.Group();
+    const cached = this._getTemplate(ship.size);
+    const step = cellSize + 0.02;
+    const targetLen = (ship.size * step - 0.02) * 0.92;
 
     if (cached) {
-      mesh = cached.clone(true);
-      const box = new THREE.Box3().setFromObject(mesh);
+      const model = cached.clone(true);
+      model.traverse((node) => {
+        if (!node.isMesh) return;
+        node.castShadow = true;
+        node.receiveShadow = true;
+        if (node.material) {
+          const mats = Array.isArray(node.material) ? node.material : [node.material];
+          const clonedMats = mats.map((m) => {
+            const c = m.clone();
+            if (sunk) {
+              c.color = c.color.clone().multiplyScalar(0.45);
+              if (c.emissive) c.emissive.setHex(0x3a0f08);
+            } else if (isEnemy) {
+              c.color = c.color.clone().lerp(new THREE.Color(0xc85a5a), 0.25);
+            }
+            return c;
+          });
+          node.material = Array.isArray(node.material) ? clonedMats : clonedMats[0];
+        }
+      });
+
+      const box = new THREE.Box3().setFromObject(model);
       const dims = new THREE.Vector3();
+      const center = new THREE.Vector3();
       box.getSize(dims);
-      const targetLen = ship.size * cellSize * 0.9;
-      const maxDim = Math.max(dims.x, dims.z, 0.001);
-      mesh.scale.setScalar(targetLen / maxDim);
+      box.getCenter(center);
+
+      // Модели вытянуты вдоль Z (dims.z > dims.x) или вдоль X (dims.x > dims.z).
+      // Нормализуем так, чтобы внутри wrapper корабль всегда смотрел вдоль оси +X (HORIZONTAL).
+      const alongZ = dims.z >= dims.x;
+      const lengthAxisDim = alongZ ? dims.z : dims.x;
+      const widthAxisDim = alongZ ? dims.x : dims.z;
+
+      const scaleLen = targetLen / Math.max(lengthAxisDim, 0.001);
+      const maxWidth = cellSize * 0.88;
+      const scaleWidth = widthAxisDim * scaleLen > maxWidth
+        ? maxWidth / Math.max(widthAxisDim, 0.001)
+        : scaleLen;
+      const scaleY = Math.min(scaleLen, scaleWidth * 1.15);
+
+      // Центрируем модель по X/Z и ставим киль на y = 0
+      model.position.set(-center.x, -box.min.y, -center.z);
+
+      const pivot = new THREE.Group();
+      pivot.add(model);
+
+      if (alongZ) {
+        pivot.scale.set(scaleWidth, scaleY, scaleLen);
+        pivot.rotation.y = Math.PI / 2;
+      } else {
+        pivot.scale.set(scaleLen, scaleY, scaleWidth);
+      }
+
+      wrapper.add(pivot);
     } else {
-      const geom = new THREE.BoxGeometry(ship.size * cellSize * 0.85, cellSize * 0.42, cellSize * 0.65);
-      const mat = new THREE.MeshStandardMaterial({ color: 0x65ddd6, metalness: 0.25, roughness: 0.45 });
-      mesh = new THREE.Mesh(geom, mat);
+      // Резервный процедурный корпус корабля (если .glb не загрузился)
+      const hullGeom = new THREE.BoxGeometry(targetLen, cellSize * 0.36, cellSize * 0.62);
+      const hullMat = new THREE.MeshStandardMaterial({
+        color: sunk ? 0x5c2b29 : 0x5b8fa8,
+        metalness: 0.35,
+        roughness: 0.45,
+      });
+      const hull = new THREE.Mesh(hullGeom, hullMat);
+      hull.position.y = cellSize * 0.18;
+
+      const bridgeGeom = new THREE.BoxGeometry(targetLen * 0.32, cellSize * 0.32, cellSize * 0.42);
+      const bridgeMat = new THREE.MeshStandardMaterial({
+        color: sunk ? 0x3b1c1a : 0xcbe8f0,
+        metalness: 0.2,
+        roughness: 0.5,
+      });
+      const bridge = new THREE.Mesh(bridgeGeom, bridgeMat);
+      bridge.position.y = cellSize * 0.5;
+      wrapper.add(hull, bridge);
     }
 
     if (ship.orientation === Orientation.VERTICAL) {
-      mesh.rotation.y = Math.PI / 2;
+      wrapper.rotation.y = -Math.PI / 2;
     }
-    return mesh;
+
+    if (sunk) {
+      wrapper.rotation.z = 0.24;
+      wrapper.position.y -= cellSize * 0.16;
+    }
+
+    return wrapper;
   }
 }
