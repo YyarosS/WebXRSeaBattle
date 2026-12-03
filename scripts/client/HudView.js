@@ -44,6 +44,7 @@ export class HudView {
       arVideo: doc.getElementById('ar-video'),
       arCanvasContainer: doc.getElementById('ar-canvas-container'),
       arModeBadge: doc.getElementById('ar-mode-badge'),
+      btnResetSurface: doc.getElementById('btn-reset-surface'),
       btnToggleAr: doc.getElementById('btn-toggle-ar'),
       btnToggleRadar: doc.getElementById('btn-toggle-radar'),
       radarDrawer: doc.getElementById('radar-drawer'),
@@ -198,8 +199,18 @@ export class HudView {
   }
 
   showArStatusBadge(mode, ok) {
+    if (this.els.btnResetSurface) {
+      this.els.btnResetSurface.classList.toggle('hidden', mode !== ArMode.SURFACE_AR);
+    }
     if (!this.els.arModeBadge) return;
-    const modeLabel = mode === ArMode.MARKER_AR ? 'WebAR (Маркер)' : 'Псевдо-AR (Камера)';
-    this.els.arModeBadge.textContent = ok ? `${modeLabel} • Активен` : `${modeLabel} • Поиск...`;
+    if (mode === ArMode.SURFACE_AR) {
+      this.els.arModeBadge.textContent = ok
+        ? 'AlvaAR (Стол) • Привязано'
+        : 'AlvaAR • Плавно водите по столу...';
+    } else {
+      this.els.arModeBadge.textContent = ok
+        ? 'Псевдо-AR (Камера) • Активен'
+        : 'Псевдо-AR (Камера) • Поиск...';
+    }
   }
 }

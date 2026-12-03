@@ -9,8 +9,7 @@
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
-        "mindar-image-three": "https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js"
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
       }
     }
   </script>
@@ -49,9 +48,6 @@
           <button id="btn-open-history" class="btn btn--ghost" type="button">
             История боёв
           </button>
-          <a class="btn btn--ghost" href="assets/marker_logo.png" target="_blank" rel="noopener">
-            Открыть AR-маркер
-          </a>
         </div>
 
         <label class="transport-toggle">
@@ -139,6 +135,7 @@
             <span id="ar-mode-badge" class="ar-badge">Псевдо-AR • Подготовка</span>
             <div id="turn-banner" class="turn-banner" data-turn="self">Ожидание начала боя...</div>
             <div class="game-header__actions">
+              <button id="btn-reset-surface" class="btn btn--tiny hidden" type="button">Сбросить стол</button>
               <button id="btn-toggle-ar" class="btn btn--tiny" type="button">AR / Псевдо-AR</button>
               <button id="btn-toggle-radar" class="btn btn--tiny" type="button">2D-радар</button>
               <button id="btn-game-exit" class="btn btn--ghost" type="button">Выйти</button>
