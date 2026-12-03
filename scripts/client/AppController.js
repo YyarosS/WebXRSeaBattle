@@ -7,7 +7,13 @@ import { MqttRelayTransport, PeerJsTransport, BroadcastChannelTransport } from '
 import { LocalFileHistoryRepository } from '../server/BattleHistoryRepository.js';
 import { HostGameSession } from '../server/HostGameSession.js';
 import { LocalHostClientAdapter, PeerSessionClient } from './IGameSessionClient.js';
-import { ArMode, ArModeController, requestMotionPermissions } from './ArTracking.js';
+import {
+  ArMode,
+  ArModeController,
+  requestMotionPermissions,
+  scaleToDisplayPercent,
+  displayPercentToScale,
+} from './ArTracking.js';
 import { BattleSceneRenderer } from './BattleSceneRenderer.js';
 import { GridRaycaster } from './GridRaycaster.js';
 import { HudView } from './HudView.js';
@@ -130,10 +136,11 @@ export class AppController {
       this.toggleArMode();
     });
     const syncScaleUi = (scale) => {
-      const pct = Math.round(scale * 100);
+      const pct = scaleToDisplayPercent(scale);
       if (els.rangeArScale) els.rangeArScale.value = String(pct);
       if (els.arScaleValue) els.arScaleValue.textContent = `${pct}%`;
     };
+    syncScaleUi(this.arController.getScale());
     els.btnScaleDown?.addEventListener('click', () => {
       syncScaleUi(this.arController.adjustScale(-0.15));
     });
@@ -141,8 +148,8 @@ export class AppController {
       syncScaleUi(this.arController.adjustScale(0.15));
     });
     els.rangeArScale?.addEventListener('input', (e) => {
-      const pct = Number(e.target.value) || 100;
-      syncScaleUi(this.arController.setScale(pct / 100));
+      const pct = Number(e.target.value);
+      syncScaleUi(this.arController.setScale(displayPercentToScale(pct)));
     });
     els.btnBackMenu?.addEventListener('click', () => this.leaveSession());
     els.sessionCodeBlock?.addEventListener('click', () => {
@@ -402,7 +409,7 @@ export class AppController {
       await this._ensureSceneReady();
       this.sceneRenderer.renderState(view);
       if (view.lastShotResult) {
-        this.sceneRenderer.playShotEffect(view.lastShotResult);
+        this.sceneRenderer.playShotEffect(view.lastShotResult, view);
       }
       this._startArTrackingInBackground();
     }
