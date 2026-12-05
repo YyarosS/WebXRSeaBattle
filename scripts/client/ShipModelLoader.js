@@ -8,6 +8,14 @@ const MODEL_PATHS = {
 
 const WATER_MODEL_PATH = './Models/LP_Models/water_surface.glb';
 
+export const PLAYER_TINT_COLORS = {
+  own: 0x65ddd6,
+  enemy: 0xff7043,
+};
+
+// Цвет из палитры UI (--color-bg #2E1846 / .card #36395f / --color-surface #41637F) для серой базы корпуса
+export const UI_SHIP_BASE_TINT = 0x463b78;
+
 export class ShipModelLoader {
   constructor(THREE = null, GLTFLoader = null) {
     this.THREE = THREE;
@@ -84,7 +92,7 @@ export class ShipModelLoader {
     return null;
   }
 
-  createShipMesh(ship, cellSize = 0.22, { sunk = false, isEnemy = false } = {}) {
+  createShipMesh(ship, cellSize = 0.22, { sunk = false, isEnemy = false, tintColor = null } = {}) {
     const THREE = this.THREE;
     if (!THREE) return null;
 
@@ -92,6 +100,8 @@ export class ShipModelLoader {
     const cached = this._getTemplate(ship.size);
     const step = cellSize + 0.02;
     const targetLen = (ship.size * step - 0.02) * 0.92;
+    const tintHex = tintColor ?? (isEnemy ? PLAYER_TINT_COLORS.enemy : PLAYER_TINT_COLORS.own);
+    const tint = new THREE.Color(tintHex);
 
     if (cached) {
       const model = cached.clone(true);
@@ -103,12 +113,7 @@ export class ShipModelLoader {
           const mats = Array.isArray(node.material) ? node.material : [node.material];
           const clonedMats = mats.map((m) => {
             const c = m.clone();
-            if (sunk) {
-              if (c.color) c.color = c.color.clone().multiplyScalar(0.45);
-              if (c.emissive) c.emissive.setHex(0x3a0f08);
-            } else if (isEnemy && c.color) {
-              c.color = c.color.clone().lerp(new THREE.Color(0xc85a5a), 0.25);
-            }
+            this._applyCamoTintMaterial(c, { tint, tintHex, sunk });
             return c;
           });
           node.material = Array.isArray(node.material) ? clonedMats : clonedMats[0];
@@ -156,18 +161,26 @@ export class ShipModelLoader {
       wrapper.add(pivot);
     } else {
       // Резервный процедурный корпус корабля (если .glb не загрузился)
+      const hullColor = new THREE.Color(0x6e8594).lerp(tint, 0.55);
+      if (sunk) hullColor.multiplyScalar(0.5);
       const hullGeom = new THREE.BoxGeometry(targetLen, cellSize * 0.36, cellSize * 0.62);
       const hullMat = new THREE.MeshStandardMaterial({
-        color: sunk ? 0x5c2b29 : 0x5b8fa8,
+        color: hullColor,
+        emissive: tintHex,
+        emissiveIntensity: sunk ? 0.22 : 0.14,
         metalness: 0.35,
         roughness: 0.45,
       });
       const hull = new THREE.Mesh(hullGeom, hullMat);
       hull.position.y = cellSize * 0.18;
 
+      const bridgeColor = new THREE.Color(0xd0e2ea).lerp(tint, 0.4);
+      if (sunk) bridgeColor.multiplyScalar(0.45);
       const bridgeGeom = new THREE.BoxGeometry(targetLen * 0.32, cellSize * 0.32, cellSize * 0.42);
       const bridgeMat = new THREE.MeshStandardMaterial({
-        color: sunk ? 0x3b1c1a : 0xcbe8f0,
+        color: bridgeColor,
+        emissive: tintHex,
+        emissiveIntensity: sunk ? 0.18 : 0.12,
         metalness: 0.2,
         roughness: 0.5,
       });
@@ -186,5 +199,79 @@ export class ShipModelLoader {
     }
 
     return wrapper;
+  }
+
+  _applyCamoTintMaterial(mat, { tint, tintHex, sunk }) {
+    if (!mat) return;
+
+    // Для потопленных кораблей затемняем корпус и добавляем тёплый тлеющий отблеск,
+    // но не заливаем всю модель сплошным цветом — сам tint игрока идёт по маске камуфляжа.
+    if (sunk) {
+      if (mat.color && typeof mat.color.clone === 'function') {
+        mat.color = mat.color.clone().multiplyScalar(0.52);
+      }
+      if (mat.emissive && typeof mat.emissive.setHex === 'function') {
+        mat.emissive.setHex(0x3a0f08);
+        mat.emissiveIntensity = 0.35;
+      }
+    }
+
+    mat.userData = {
+      ...(mat.userData || {}),
+      playerTintHex: tintHex,
+      uiBaseTintHex: UI_SHIP_BASE_TINT,
+      camoMaskTint: true,
+    };
+
+    const uiBaseTint = new this.THREE.Color(UI_SHIP_BASE_TINT);
+
+    // Две маски по линейной яркости текстуры кораблей:
+    // 1) светлые пятна камуфляжа (0.18–0.23) -> tint цвета игрока (#65ddd6 / #ff7043)
+    // 2) средне-серая основа корпуса и палубы (0.08–0.13) -> tint цвета палитры UI (#463b78)
+    // 3) тёмная ватерлиния (~0.02) остаётся тёмной
+    mat.customProgramCacheKey = () => 'ship-camo-mask-tint-v2';
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uPlayerTint = { value: tint };
+      shader.uniforms.uUiBaseTint = { value: uiBaseTint };
+      shader.uniforms.uTintStrength = { value: sunk ? 0.72 : 0.92 };
+      shader.uniforms.uUiTintStrength = { value: sunk ? 0.55 : 0.85 };
+      shader.uniforms.uTintEmissive = { value: sunk ? 0.08 : 0.18 };
+      shader.uniforms.uUiEmissive = { value: sunk ? 0.03 : 0.08 };
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+uniform vec3 uPlayerTint;
+uniform vec3 uUiBaseTint;
+uniform float uTintStrength;
+uniform float uUiTintStrength;
+uniform float uTintEmissive;
+uniform float uUiEmissive;`,
+        )
+        .replace(
+          '#include <map_fragment>',
+          `float shipCamoMask = 0.0;
+float shipBaseMask = 0.0;
+#ifdef USE_MAP
+  vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+  float texLuma = dot( sampledDiffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+  shipCamoMask = smoothstep( 0.145, 0.185, texLuma );
+  shipBaseMask = smoothstep( 0.045, 0.080, texLuma ) * ( 1.0 - shipCamoMask );
+  vec3 tintedBase = mix( sampledDiffuseColor.rgb, uUiBaseTint * ( texLuma * 4.2 + 0.14 ), uUiTintStrength );
+  vec3 tintedCamo = mix( sampledDiffuseColor.rgb, uPlayerTint * ( texLuma * 2.5 + 0.16 ), uTintStrength );
+  sampledDiffuseColor.rgb = mix( sampledDiffuseColor.rgb, tintedBase, shipBaseMask );
+  sampledDiffuseColor.rgb = mix( sampledDiffuseColor.rgb, tintedCamo, shipCamoMask );
+  diffuseColor *= sampledDiffuseColor;
+#endif`,
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+totalEmissiveRadiance += uUiBaseTint * ( shipBaseMask * uUiEmissive );
+totalEmissiveRadiance += uPlayerTint * ( shipCamoMask * uTintEmissive );`,
+        );
+    };
+    mat.needsUpdate = true;
   }
 }

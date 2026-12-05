@@ -1,5 +1,5 @@
 import { CellState, Orientation, ShotOutcome } from '../game/enums.js';
-import { ShipModelLoader } from './ShipModelLoader.js';
+import { PLAYER_TINT_COLORS, ShipModelLoader } from './ShipModelLoader.js';
 
 const CELL_COLORS = {
   [CellState.EMPTY]: 0x163d5c,
@@ -106,6 +106,7 @@ export class BattleSceneRenderer {
           metalness: 0.15,
           roughness: 0.25,
           transparent: true,
+          depthWrite: false,
           opacity: cellOpacities[state] ?? 0.5,
         }),
       ]),
@@ -114,8 +115,8 @@ export class BattleSceneRenderer {
     this.sceneRoot = new THREE.Group();
     this.scene.add(this.sceneRoot);
 
-    this._ownGridGroup = this._createBoardGroup(-this._boardOffsetZ, 'own', 0x65ddd6);
-    this._enemyGridGroup = this._createBoardGroup(this._boardOffsetZ, 'enemy', 0xff7043);
+    this._ownGridGroup = this._createBoardGroup(-this._boardOffsetZ, 'own', PLAYER_TINT_COLORS.own);
+    this._enemyGridGroup = this._createBoardGroup(this._boardOffsetZ, 'enemy', PLAYER_TINT_COLORS.enemy);
 
     this._ownShipsGroup = new THREE.Group();
     this._ownMarkersGroup = new THREE.Group();
@@ -215,6 +216,7 @@ export class BattleSceneRenderer {
       for (let x = 0; x < 10; x += 1) {
         const mesh = new THREE.Mesh(geom, defaultMat);
         mesh.position.set(x * this._step - this._halfBoard, 0.004, y * this._step - this._halfBoard);
+        mesh.renderOrder = 2;
         mesh.userData = { x, y, kind };
         group.add(mesh);
         list.push(mesh);
@@ -339,7 +341,8 @@ export class BattleSceneRenderer {
     for (let idx = 0; idx < ships.length; idx += 1) {
       const ship = ships[idx];
       const sunk = isEnemy || this._isShipSunkOnGrid(ship, grid);
-      const mesh = this.modelLoader.createShipMesh(ship, this._cellSize, { sunk, isEnemy });
+      const tintColor = isEnemy ? PLAYER_TINT_COLORS.enemy : PLAYER_TINT_COLORS.own;
+      const mesh = this.modelLoader.createShipMesh(ship, this._cellSize, { sunk, isEnemy, tintColor });
       if (!mesh) continue;
 
       const cx = ship.orientation === Orientation.HORIZONTAL
@@ -510,9 +513,11 @@ export class BattleSceneRenderer {
         centerZ,
         minY,
         repeat: 1.55,
-        opacity: 0.94,
+        transparent: false,
+        opacity: 1,
         yOffset: 0,
         depthWrite: true,
+        renderOrder: 0,
         animateVertices: true,
       });
 
@@ -524,9 +529,11 @@ export class BattleSceneRenderer {
         centerZ,
         minY,
         repeat: 2.15,
+        transparent: true,
         opacity: 0.34,
         yOffset: 0.005,
         depthWrite: false,
+        renderOrder: 1,
         animateVertices: false,
       });
 
@@ -543,7 +550,7 @@ export class BattleSceneRenderer {
     const THREE = this.THREE;
     const {
       span, scaleX, scaleZ, centerX, centerZ, minY,
-      repeat, opacity, yOffset, depthWrite, animateVertices,
+      repeat, transparent, opacity, yOffset, depthWrite, renderOrder, animateVertices,
     } = opts;
 
     const cloneTex = (tex) => {
@@ -567,6 +574,7 @@ export class BattleSceneRenderer {
     model.traverse((node) => {
       if (!node.isMesh) return;
       node.receiveShadow = true;
+      node.renderOrder = renderOrder;
 
       if (animateVertices && node.geometry) {
         if (typeof node.geometry.clone === 'function') {
@@ -588,7 +596,7 @@ export class BattleSceneRenderer {
           c.map = cloneTex(c.map);
           c.normalMap = cloneTex(c.normalMap);
           c.roughnessMap = cloneTex(c.roughnessMap);
-          c.transparent = true;
+          c.transparent = transparent;
           c.opacity = opacity;
           c.depthWrite = depthWrite;
           materials.push(c);

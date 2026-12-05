@@ -822,6 +822,25 @@ export class AppController {
   }
 
   async toggleArMode() {
+    if (!this.THREE) {
+      this.hudView.showNotice?.(
+        '3D-движок недоступен',
+        'Не удалось загрузить Three.js. Проверьте подключение к сети и обновите страницу.',
+      );
+      return;
+    }
+
+    await this._ensureSceneReady();
+
+    if (!this.arController._video || !this.arController._ctx?.THREE) {
+      this.arController._video = this.hudView.els.arVideo;
+      this.arController._root = this.sceneRenderer.getSceneRoot();
+      this.arController._ctx = {
+        THREE: this.THREE,
+        sceneRenderer: this.sceneRenderer,
+      };
+    }
+
     const target = this.arController.getMode() === ArMode.SURFACE_AR
       ? ArMode.PSEUDO_AR
       : ArMode.SURFACE_AR;
