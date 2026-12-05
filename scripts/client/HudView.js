@@ -287,7 +287,9 @@ export class HudView {
 
   _renderShipDock(container, remainingShips, onDockPointerDown) {
     container.innerHTML = '';
-    if (remainingShips.length === 0) {
+    const isEmpty = remainingShips.length === 0;
+    container.parentElement?.classList?.toggle('ship-dock-panel--empty', isEmpty);
+    if (isEmpty) {
       const empty = this.doc.createElement('p');
       empty.className = 'ship-dock__empty';
       empty.textContent = 'Все корабли на поле';

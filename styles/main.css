@@ -277,6 +277,11 @@ body {
   height: 22px;
 }
 
+.btn__icon--img {
+  object-fit: contain;
+  filter: brightness(0) invert(95%) sepia(12%) saturate(420%) hue-rotate(112deg) brightness(102%);
+}
+
 .session-badge__share {
   appearance: none;
   display: inline-flex;
@@ -540,6 +545,10 @@ body {
     grid-column: 1;
     grid-row: 3;
     height: auto;
+  }
+
+  .placement-body .ship-dock-panel.ship-dock-panel--empty {
+    display: none;
   }
 
   .join-panel__row {
