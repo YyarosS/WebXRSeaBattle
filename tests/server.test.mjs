@@ -196,6 +196,18 @@ describe('IPeerTransport implementations', () => {
       assert.equal(mockClient.published.length, 1);
       assert.equal(received.length, 1);
       assert.equal(received[0].msg.type, 'EARLY');
+
+      // Disconnect & send -> queued in outbox, then flushed on reconnect
+      let reconnected = 0;
+      t.onReconnect(() => { reconnected += 1; });
+      mockClient.connected = false;
+      t.send('guest-peer', { type: 'QUEUED_READY' });
+      assert.equal(mockClient.published.length, 1);
+
+      mockClient.connected = true;
+      mockClient.emit('connect');
+      assert.equal(mockClient.published.length, 2);
+      assert.equal(reconnected, 1);
     } finally {
       t.close();
       globalThis.window = prevWin;

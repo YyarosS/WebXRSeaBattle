@@ -94,12 +94,52 @@ export class PeerSessionClient extends IGameSessionClient {
     this._localDisconnect = false;
     this._opponentLeftNotified = false;
     this._joinRetryTimer = null;
+    this._handshakeResolver = null;
 
     this.transport.onMessage((_peerId, msg) => this._handleMessage(msg));
     this.transport.onDisconnect(() => {
       if (!this._localDisconnect) {
         this._emitOpponentLeft({ nickname: '' });
       }
+    });
+    if (typeof this.transport.onReconnect === 'function') {
+      this.transport.onReconnect(() => {
+        if (!this._localDisconnect && this.hostPeerId) {
+          this._send(MessageType.JOIN_REQUEST, { nickname: this._nickname });
+        }
+      });
+    }
+  }
+
+  _waitForHostSnapshot(nick, timeoutMs = 3600) {
+    if (this._lastStateVersion > 0) return Promise.resolve(true);
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        clearInterval(retryTimer);
+        if (this._handshakeResolver === onSnapshot) {
+          this._handshakeResolver = null;
+        }
+        resolve(ok);
+      };
+
+      const onSnapshot = () => finish(true);
+      this._handshakeResolver = onSnapshot;
+
+      this._send(MessageType.JOIN_REQUEST, { nickname: nick });
+      const retryTimer = setInterval(() => {
+        if (this._lastStateVersion > 0) {
+          finish(true);
+          return;
+        }
+        this._send(MessageType.JOIN_REQUEST, { nickname: nick });
+      }, 900);
+
+      const timer = setTimeout(() => finish(false), timeoutMs);
     });
   }
 
@@ -118,6 +158,22 @@ export class PeerSessionClient extends IGameSessionClient {
     }
 
     await this.transport.connect(this.hostPeerId);
+
+    if (typeof this.transport.switchToNextBroker === 'function') {
+      let joined = await this._waitForHostSnapshot(this._nickname, 3600);
+      while (!joined) {
+        const switched = await this.transport.switchToNextBroker();
+        if (!switched) break;
+        joined = await this._waitForHostSnapshot(this._nickname, 3600);
+      }
+      if (!joined) {
+        this._localDisconnect = true;
+        this.transport.close();
+        throw new Error('Комната не найдена или хост не отвечает. Проверьте код и убедитесь, что хост в сети.');
+      }
+      return;
+    }
+
     this._send(MessageType.JOIN_REQUEST, { nickname: nick });
 
     // Повторяем JOIN_REQUEST до получения первого снимка состояния (защита от потери первого пакета)
@@ -153,6 +209,9 @@ export class PeerSessionClient extends IGameSessionClient {
         if (this._joinRetryTimer) {
           clearInterval(this._joinRetryTimer);
           this._joinRetryTimer = null;
+        }
+        if (this._handshakeResolver) {
+          this._handshakeResolver();
         }
         this._stateListeners.forEach((cb) => cb(view));
       }
@@ -194,11 +253,11 @@ export class PeerSessionClient extends IGameSessionClient {
   submitFleet(ships) {
     if (!Array.isArray(ships)) return;
     const serialized = ships.map((s) => (typeof s?.toJSON === 'function' ? s.toJSON() : s));
-    this._send(MessageType.FLEET_SUBMIT, { ships: serialized });
+    this._send(MessageType.FLEET_SUBMIT, { ships: serialized, nickname: this._nickname });
   }
 
   setReady(ready, ships = null) {
-    const payload = { ready: Boolean(ready) };
+    const payload = { ready: Boolean(ready), nickname: this._nickname };
     if (Array.isArray(ships) && ships.length > 0) {
       payload.ships = ships.map((s) => (typeof s?.toJSON === 'function' ? s.toJSON() : s));
     }
