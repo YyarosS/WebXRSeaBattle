@@ -125,7 +125,7 @@ export class PeerSessionClient extends IGameSessionClient {
         resolve(ok);
       };
 
-      const onSnapshot = () => finish(true);
+      const onSnapshot = (ok = true) => finish(Boolean(ok));
       this._handshakeResolver = onSnapshot;
 
       this._send(MessageType.JOIN_REQUEST, { nickname: nick });
@@ -254,9 +254,9 @@ export class PeerSessionClient extends IGameSessionClient {
 
   disconnect({ notifyPeer = true } = {}) {
     this._localDisconnect = true;
-    if (this._joinRetryTimer) {
-      clearInterval(this._joinRetryTimer);
-      this._joinRetryTimer = null;
+    if (this._handshakeResolver) {
+      this._handshakeResolver(false);
+      this._handshakeResolver = null;
     }
     if (notifyPeer) {
       this.notifyLeaving();

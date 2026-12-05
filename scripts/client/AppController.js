@@ -43,6 +43,7 @@ export class AppController {
     this._arInitialized = false;
     this._arInitPromise = null;
     this._resizeBound = false;
+    this._lastPlayedShotVersion = -1;
   }
 
   async init() {
@@ -143,9 +144,15 @@ export class AppController {
     els.inputImportHistory?.addEventListener('change', async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
-      const records = await this.historyRepo.importJsonFile(file);
-      this.hudView.renderHistory(records);
-      await this._refreshHistoryVisibility();
+      try {
+        const records = await this.historyRepo.importJsonFile(file);
+        this.hudView.renderHistory(records);
+        await this._refreshHistoryVisibility();
+      } catch (err) {
+        this.hudView.showNotice('Ошибка импорта', err?.message || 'Не удалось прочитать JSON-файл истории боёв.');
+      } finally {
+        e.target.value = '';
+      }
     });
 
     els.btnAutoPlace?.addEventListener('click', () => {
@@ -249,7 +256,7 @@ export class AppController {
     els.btnGameExit?.addEventListener('click', () => this.leaveSession());
     els.btnSummaryMenu?.addEventListener('click', () => this.leaveSession());
     els.btnRematch?.addEventListener('click', () => {
-      this.hudView.hideMatchSummary();
+      this.hudView.setRematchPending(true);
       this._draftBoard.clear();
       this._selectedShipId = null;
       this.sessionClient?.requestRematch();
@@ -771,15 +778,26 @@ export class AppController {
     }, this._getNickname());
 
     if (view.phase === GamePhase.PLACEMENT) {
+      if (this._arInitialized || this._arInitPromise || this.arController.activeStrategy) {
+        this.arController.activeStrategy?.stop();
+        this.arController.activeStrategy = null;
+        this.hudView.resetArAlertState();
+        this._arInitialized = false;
+        this._arInitPromise = null;
+      }
+      this.hudView.hideMatchSummary();
       this.hudView.setScreen('placement');
       this._renderDraftPlacement();
     } else if (view.phase === GamePhase.BATTLE || view.phase === GamePhase.FINISHED) {
       this.hudView.setScreen('game');
       this.hudView.renderBattleHud(view, this._getNickname());
       await this._ensureSceneReady();
-      this.sceneRenderer.renderState(view);
-      if (view.lastShotResult) {
-        this.sceneRenderer.playShotEffect(view.lastShotResult, view);
+      const latestView = this.currentView || view;
+      if (latestView.phase !== GamePhase.BATTLE && latestView.phase !== GamePhase.FINISHED) return;
+      this.sceneRenderer.renderState(latestView);
+      if (latestView.lastShotResult && latestView.stateVersion !== this._lastPlayedShotVersion) {
+        this._lastPlayedShotVersion = latestView.stateVersion;
+        this.sceneRenderer.playShotEffect(latestView.lastShotResult, latestView);
       }
       this._startArTrackingInBackground();
     }
@@ -831,6 +849,7 @@ export class AppController {
     this._sceneInitPromise = null;
     this._arInitialized = false;
     this._arInitPromise = null;
+    this._lastPlayedShotVersion = -1;
     this.sessionClient?.disconnect({ notifyPeer });
     this.sessionClient = null;
     this.currentView = null;

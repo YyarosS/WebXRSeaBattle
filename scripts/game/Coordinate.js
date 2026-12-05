@@ -5,7 +5,9 @@ export class Coordinate {
   }
 
   static from(raw) {
-    return raw instanceof Coordinate ? raw : new Coordinate(raw.x, raw.y);
+    if (raw instanceof Coordinate) return raw;
+    if (!raw || typeof raw !== 'object') return new Coordinate(NaN, NaN);
+    return new Coordinate(raw.x, raw.y);
   }
 
   isValid(boardSize = 10) {
