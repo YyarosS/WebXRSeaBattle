@@ -69,4 +69,23 @@ export class StateSynchronizer {
       this.transport.send(peerId, msg);
     }
   }
+
+  sendPlayerLeft(peerId, info = {}) {
+    if (!peerId) return;
+    const msg = new ProtocolMessage({
+      type: MessageType.PLAYER_LEFT,
+      sessionCode: this.sessionCode,
+      senderId: 'host',
+      stateVersion: this.stateVersion,
+      payload: info,
+    });
+    this.transport.send(peerId, msg);
+  }
+
+  notifyLocalOpponentLeft(playerId, info = {}) {
+    const local = this._localListeners.get(playerId);
+    if (local && local.onOpponentLeft) {
+      local.onOpponentLeft(info);
+    }
+  }
 }

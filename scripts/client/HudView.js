@@ -80,6 +80,11 @@ export class HudView {
       btnCopyShareCode: doc.getElementById('btn-copy-share-code'),
       btnCloseShare: doc.getElementById('btn-close-share'),
       shareFeedback: doc.getElementById('share-feedback'),
+
+      noticeModal: doc.getElementById('modal-notice'),
+      noticeTitle: doc.getElementById('notice-modal-title'),
+      noticeMessage: doc.getElementById('notice-modal-message'),
+      btnCloseNotice: doc.getElementById('btn-close-notice'),
     };
   }
 
@@ -131,6 +136,17 @@ export class HudView {
     if (!this.els.shareFeedback) return;
     this.els.shareFeedback.textContent = message;
     this.els.shareFeedback.classList.toggle('hidden', !message);
+  }
+
+  showNotice(title, message) {
+    if (!this.els.noticeModal) return;
+    if (this.els.noticeTitle) this.els.noticeTitle.textContent = title || 'Уведомление';
+    if (this.els.noticeMessage) this.els.noticeMessage.textContent = message || '';
+    this.els.noticeModal.classList.remove('hidden');
+  }
+
+  hideNotice() {
+    this.els.noticeModal?.classList.add('hidden');
   }
 
   renderLobby(code, oppStatus, selfNickname = '') {

@@ -11,7 +11,8 @@ export class IGameSessionClient {
   requestRematch() { throw new Error('Not implemented'); }
   onStateUpdate(_cb) { throw new Error('Not implemented'); }
   onMatchFinished(_cb) { throw new Error('Not implemented'); }
-  disconnect() { throw new Error('Not implemented'); }
+  onOpponentLeft(_cb) { throw new Error('Not implemented'); }
+  disconnect(_options) { throw new Error('Not implemented'); }
 }
 
 /**
@@ -24,12 +25,14 @@ export class LocalHostClientAdapter extends IGameSessionClient {
     this.localPlayerId = localPlayerId;
     this._stateListeners = [];
     this._finishListeners = [];
+    this._opponentLeftListeners = [];
   }
 
   async connect(_code, nick) {
     this.hostSession.synchronizer.registerLocalListener(this.localPlayerId, {
       onState: (view) => this._stateListeners.forEach((cb) => cb(view)),
       onSummary: (summary) => this._finishListeners.forEach((cb) => cb(summary)),
+      onOpponentLeft: (info) => this._opponentLeftListeners.forEach((cb) => cb(info)),
     });
     return this.hostSession.createSession(nick);
   }
@@ -58,8 +61,12 @@ export class LocalHostClientAdapter extends IGameSessionClient {
     this._finishListeners.push(cb);
   }
 
-  disconnect() {
-    this.hostSession.closeSession();
+  onOpponentLeft(cb) {
+    this._opponentLeftListeners.push(cb);
+  }
+
+  disconnect(options = {}) {
+    this.hostSession.closeSession(options);
   }
 }
 
@@ -73,18 +80,30 @@ export class PeerSessionClient extends IGameSessionClient {
     this.historyRepo = historyRepo;
     this.hostPeerId = '';
     this.sessionCode = '';
+    this._nickname = '';
     this._stateListeners = [];
     this._finishListeners = [];
+    this._opponentLeftListeners = [];
     this._lastStateVersion = 0;
+    this._localDisconnect = false;
+    this._opponentLeftNotified = false;
 
     this.transport.onMessage((_peerId, msg) => this._handleMessage(msg));
+    this.transport.onDisconnect(() => {
+      if (!this._localDisconnect) {
+        this._emitOpponentLeft({ nickname: '' });
+      }
+    });
   }
 
   async connect(code, nick) {
     const sessionCode = code instanceof SessionCode ? code : new SessionCode(code);
     this.sessionCode = sessionCode.value;
     this.hostPeerId = sessionCode.toPeerId();
+    this._nickname = nick || '';
     this._lastStateVersion = 0;
+    this._localDisconnect = false;
+    this._opponentLeftNotified = false;
 
     await this.transport.connect(this.hostPeerId);
     this._send(MessageType.JOIN_REQUEST, { nickname: nick });
@@ -136,7 +155,15 @@ export class PeerSessionClient extends IGameSessionClient {
         }));
       }
       this._finishListeners.forEach((cb) => cb(summary));
+    } else if (msg.type === MessageType.PLAYER_LEFT) {
+      this._emitOpponentLeft({ nickname: msg.payload?.nickname || '' });
     }
+  }
+
+  _emitOpponentLeft(info) {
+    if (this._localDisconnect || this._opponentLeftNotified) return;
+    this._opponentLeftNotified = true;
+    this._opponentLeftListeners.forEach((cb) => cb(info));
   }
 
   submitFleet(ships) {
@@ -164,12 +191,19 @@ export class PeerSessionClient extends IGameSessionClient {
     this._finishListeners.push(cb);
   }
 
-  disconnect() {
+  onOpponentLeft(cb) {
+    this._opponentLeftListeners.push(cb);
+  }
+
+  disconnect({ notifyPeer = true } = {}) {
+    this._localDisconnect = true;
     if (this._joinRetryTimer) {
       clearInterval(this._joinRetryTimer);
       this._joinRetryTimer = null;
     }
-    this._send(MessageType.PLAYER_LEFT);
+    if (notifyPeer) {
+      this._send(MessageType.PLAYER_LEFT, { nickname: this._nickname });
+    }
     this.transport.close();
   }
 }

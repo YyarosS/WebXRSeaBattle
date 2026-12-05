@@ -35,15 +35,18 @@ export class HostGameSession {
   _bindTransportEvents() {
     this.transport.onMessage((peerId, msg) => this._onRemoteMessage(peerId, msg));
     this.transport.onDisconnect((peerId) => {
-      const playerId = this._peerToPlayer.get(peerId);
-      if (playerId) {
-        this._peerToPlayer.delete(peerId);
-        this.connectedPeers.delete(playerId);
-        this.engine.players.delete(playerId);
-        this.engine.startPlacement();
-        this.synchronizer.broadcastState(this.engine, this.accessPolicy, this.connectedPeers);
-      }
+      this._handlePeerLeft(peerId);
     });
+  }
+
+  _handlePeerLeft(peerId, payload = {}) {
+    const playerId = this._peerToPlayer.get(peerId);
+    if (!playerId) return;
+    const nickname = this.engine.getPlayer(playerId)?.nickname || payload?.nickname || '';
+    this._peerToPlayer.delete(peerId);
+    this.connectedPeers.delete(playerId);
+    this.engine.players.delete(playerId);
+    this.synchronizer.notifyLocalOpponentLeft(this.hostPlayerId, { nickname });
   }
 
   _onRemoteMessage(peerId, msg) {
@@ -67,13 +70,7 @@ export class HostGameSession {
         if (playerId) this.handleRematchRequest(playerId);
         break;
       case MessageType.PLAYER_LEFT:
-        if (playerId) {
-          this._peerToPlayer.delete(peerId);
-          this.connectedPeers.delete(playerId);
-          this.engine.players.delete(playerId);
-          this.engine.startPlacement();
-          this.synchronizer.broadcastState(this.engine, this.accessPolicy, this.connectedPeers);
-        }
+        this._handlePeerLeft(peerId, msg.payload || {});
         break;
       default:
         break;
@@ -153,7 +150,13 @@ export class HostGameSession {
     }
   }
 
-  closeSession() {
+  closeSession({ notifyPeer = true } = {}) {
+    if (notifyPeer) {
+      const nickname = this.engine.getPlayer(this.hostPlayerId)?.nickname || '';
+      for (const peerId of this.connectedPeers.values()) {
+        this.synchronizer.sendPlayerLeft(peerId, { nickname });
+      }
+    }
     this.transport.close();
     this.connectedPeers.clear();
     this._peerToPlayer.clear();

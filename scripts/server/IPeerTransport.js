@@ -193,14 +193,27 @@ export class PeerJsTransport extends IPeerTransport {
   }
 
   close() {
-    for (const conn of this.connections.values()) {
-      try { conn.close(); } catch { /* ignore */ }
-    }
+    const conns = [...this.connections.values()];
+    const peer = this.peer;
     this.connections.clear();
     this._pendingQueues.clear();
-    if (this.peer) {
-      try { this.peer.destroy(); } catch { /* ignore */ }
-      this.peer = null;
+    this._messageHandlers = [];
+    this._disconnectHandlers = [];
+    this.peer = null;
+
+    const finalize = () => {
+      for (const conn of conns) {
+        try { conn.close(); } catch { /* ignore */ }
+      }
+      if (peer) {
+        try { peer.destroy(); } catch { /* ignore */ }
+      }
+    };
+
+    if (conns.length > 0) {
+      setTimeout(finalize, 150);
+    } else {
+      finalize();
     }
   }
 }
@@ -394,9 +407,20 @@ export class MqttRelayTransport extends IPeerTransport {
   }
 
   close() {
+    this._messageHandlers = [];
+    this._disconnectHandlers = [];
     if (this.client) {
-      try { this.client.end(true); } catch { /* ignore */ }
+      const client = this.client;
       this.client = null;
+      try {
+        // Плавное закрытие позволяет отправить буферизованный пакет PLAYER_LEFT перед разрывом соединения
+        client.end(false);
+        setTimeout(() => {
+          try { client.end(true); } catch { /* ignore */ }
+        }, 500);
+      } catch {
+        try { client.end(true); } catch { /* ignore */ }
+      }
     }
   }
 }

@@ -222,6 +222,15 @@ export class AppController {
     els.shareModal?.addEventListener('click', (e) => {
       if (e.target === els.shareModal) this.hudView.hideShareModal();
     });
+    els.btnCloseNotice?.addEventListener('click', () => this.hudView.hideNotice());
+    els.noticeModal?.addEventListener('click', (e) => {
+      if (e.target === els.noticeModal) this.hudView.hideNotice();
+    });
+    window.addEventListener('pagehide', () => {
+      if (this.sessionClient) {
+        this.sessionClient.disconnect({ notifyPeer: true });
+      }
+    });
     els.shareBtnDiscord?.addEventListener('click', async () => {
       const { inviteUrl, shareText } = this._buildSharePayload();
       const copied = await this._copyText(`${shareText}\n${inviteUrl}`).catch(() => false);
@@ -323,6 +332,17 @@ export class AppController {
       this.hudView.renderMatchSummary(summary);
       this._refreshHistoryVisibility();
     });
+    this.sessionClient.onOpponentLeft((info) => this._handleOpponentLeft(info));
+  }
+
+  _handleOpponentLeft(info = {}) {
+    if (!this.sessionClient) return;
+    const opponentName = info?.nickname || this.currentView?.opponentNickname || '';
+    this.leaveSession({ notifyPeer: false });
+    const message = opponentName
+      ? `Игрок «${opponentName}» вышел из сессии. Игра приостановлена.`
+      : 'Соперник вышел из сессии. Игра приостановлена.';
+    this.hudView.showNotice('Соперник вышел', message);
   }
 
   _setMenuBusy(busy, statusText = '') {
@@ -798,14 +818,14 @@ export class AppController {
     this.hudView.renderHistory(records);
   }
 
-  leaveSession() {
+  leaveSession({ notifyPeer = true } = {}) {
     this.arController.activeStrategy?.stop();
     this.hudView.resetArAlertState();
     this._sceneInitialized = false;
     this._sceneInitPromise = null;
     this._arInitialized = false;
     this._arInitPromise = null;
-    this.sessionClient?.disconnect();
+    this.sessionClient?.disconnect({ notifyPeer });
     this.sessionClient = null;
     this.currentView = null;
     this._sessionCode = '';
