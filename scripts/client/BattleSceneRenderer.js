@@ -1,5 +1,5 @@
 import { CellState, Orientation, ShotOutcome } from '../game/enums.js';
-import { ShipModelLoader } from './ShipModelLoader.js';
+import { PLAYER_TINT_COLORS, ShipModelLoader } from './ShipModelLoader.js';
 
 const CELL_COLORS = {
   [CellState.EMPTY]: 0x163d5c,
@@ -115,8 +115,8 @@ export class BattleSceneRenderer {
     this.sceneRoot = new THREE.Group();
     this.scene.add(this.sceneRoot);
 
-    this._ownGridGroup = this._createBoardGroup(-this._boardOffsetZ, 'own', 0x65ddd6);
-    this._enemyGridGroup = this._createBoardGroup(this._boardOffsetZ, 'enemy', 0xff7043);
+    this._ownGridGroup = this._createBoardGroup(-this._boardOffsetZ, 'own', PLAYER_TINT_COLORS.own);
+    this._enemyGridGroup = this._createBoardGroup(this._boardOffsetZ, 'enemy', PLAYER_TINT_COLORS.enemy);
 
     this._ownShipsGroup = new THREE.Group();
     this._ownMarkersGroup = new THREE.Group();
@@ -341,7 +341,8 @@ export class BattleSceneRenderer {
     for (let idx = 0; idx < ships.length; idx += 1) {
       const ship = ships[idx];
       const sunk = isEnemy || this._isShipSunkOnGrid(ship, grid);
-      const mesh = this.modelLoader.createShipMesh(ship, this._cellSize, { sunk, isEnemy });
+      const tintColor = isEnemy ? PLAYER_TINT_COLORS.enemy : PLAYER_TINT_COLORS.own;
+      const mesh = this.modelLoader.createShipMesh(ship, this._cellSize, { sunk, isEnemy, tintColor });
       if (!mesh) continue;
 
       const cx = ship.orientation === Orientation.HORIZONTAL

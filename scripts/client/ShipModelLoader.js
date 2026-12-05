@@ -8,6 +8,11 @@ const MODEL_PATHS = {
 
 const WATER_MODEL_PATH = './Models/LP_Models/water_surface.glb';
 
+export const PLAYER_TINT_COLORS = {
+  own: 0x65ddd6,
+  enemy: 0xff7043,
+};
+
 export class ShipModelLoader {
   constructor(THREE = null, GLTFLoader = null) {
     this.THREE = THREE;
@@ -84,7 +89,7 @@ export class ShipModelLoader {
     return null;
   }
 
-  createShipMesh(ship, cellSize = 0.22, { sunk = false, isEnemy = false } = {}) {
+  createShipMesh(ship, cellSize = 0.22, { sunk = false, isEnemy = false, tintColor = null } = {}) {
     const THREE = this.THREE;
     if (!THREE) return null;
 
@@ -92,6 +97,8 @@ export class ShipModelLoader {
     const cached = this._getTemplate(ship.size);
     const step = cellSize + 0.02;
     const targetLen = (ship.size * step - 0.02) * 0.92;
+    const tintHex = tintColor ?? (isEnemy ? PLAYER_TINT_COLORS.enemy : PLAYER_TINT_COLORS.own);
+    const tint = new THREE.Color(tintHex);
 
     if (cached) {
       const model = cached.clone(true);
@@ -103,11 +110,18 @@ export class ShipModelLoader {
           const mats = Array.isArray(node.material) ? node.material : [node.material];
           const clonedMats = mats.map((m) => {
             const c = m.clone();
-            if (sunk) {
-              if (c.color) c.color = c.color.clone().multiplyScalar(0.45);
-              if (c.emissive) c.emissive.setHex(0x3a0f08);
-            } else if (isEnemy && c.color) {
-              c.color = c.color.clone().lerp(new THREE.Color(0xc85a5a), 0.25);
+            if (c.color && typeof c.color.clone === 'function') {
+              c.color = c.color.clone().lerp(tint, sunk ? 0.5 : 0.65);
+              if (sunk) {
+                c.color.multiplyScalar(0.5);
+              }
+            }
+            if (c.emissive && typeof c.emissive.setHex === 'function') {
+              c.emissive.setHex(tintHex);
+              if (sunk && typeof c.emissive.lerp === 'function') {
+                c.emissive.lerp(new THREE.Color(0x5a140a), 0.55);
+              }
+              c.emissiveIntensity = sunk ? 0.3 : 0.16;
             }
             return c;
           });
@@ -156,18 +170,26 @@ export class ShipModelLoader {
       wrapper.add(pivot);
     } else {
       // Резервный процедурный корпус корабля (если .glb не загрузился)
+      const hullColor = new THREE.Color(0x6e8594).lerp(tint, 0.55);
+      if (sunk) hullColor.multiplyScalar(0.5);
       const hullGeom = new THREE.BoxGeometry(targetLen, cellSize * 0.36, cellSize * 0.62);
       const hullMat = new THREE.MeshStandardMaterial({
-        color: sunk ? 0x5c2b29 : 0x5b8fa8,
+        color: hullColor,
+        emissive: tintHex,
+        emissiveIntensity: sunk ? 0.22 : 0.14,
         metalness: 0.35,
         roughness: 0.45,
       });
       const hull = new THREE.Mesh(hullGeom, hullMat);
       hull.position.y = cellSize * 0.18;
 
+      const bridgeColor = new THREE.Color(0xd0e2ea).lerp(tint, 0.4);
+      if (sunk) bridgeColor.multiplyScalar(0.45);
       const bridgeGeom = new THREE.BoxGeometry(targetLen * 0.32, cellSize * 0.32, cellSize * 0.42);
       const bridgeMat = new THREE.MeshStandardMaterial({
-        color: sunk ? 0x3b1c1a : 0xcbe8f0,
+        color: bridgeColor,
+        emissive: tintHex,
+        emissiveIntensity: sunk ? 0.18 : 0.12,
         metalness: 0.2,
         roughness: 0.5,
       });

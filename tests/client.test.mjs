@@ -358,6 +358,24 @@ describe('ShipModelLoader', () => {
 
     const cloned = loader.createShipMesh(ship, 0.22, { sunk: true, isEnemy: true });
     assert.ok(cloned);
+
+    // Cached model with standard PBR material receives player tint color
+    const pbrScene = new THREE.Group();
+    const pbrMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: new THREE.Color(0x000000),
+    });
+    pbrScene.add(new THREE.Mesh({}, pbrMat));
+    loader.modelCache.set(2, pbrScene);
+
+    const ownShip = loader.createShipMesh(new Ship('s2', 2, { x: 0, y: 0 }, Orientation.HORIZONTAL), 0.22, { isEnemy: false });
+    const enemyShip = loader.createShipMesh(new Ship('s3', 2, { x: 0, y: 0 }, Orientation.HORIZONTAL), 0.22, { isEnemy: true });
+    let ownEmissive = null;
+    let enemyEmissive = null;
+    ownShip.traverse((n) => { if (n.isMesh && n.material?.emissive) ownEmissive = n.material.emissive.hex; });
+    enemyShip.traverse((n) => { if (n.isMesh && n.material?.emissive) enemyEmissive = n.material.emissive.hex; });
+    assert.equal(ownEmissive, 0x65ddd6);
+    assert.equal(enemyEmissive, 0xff7043);
   });
 });
 
