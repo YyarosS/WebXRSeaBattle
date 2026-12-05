@@ -60,6 +60,9 @@ export class AppController {
 
     await this._refreshHistoryVisibility();
     this.hudView.setScreen('menu');
+
+    // Предзагружаем 3D-модели кораблей в фоне, пока пользователь в меню/расстановке
+    this.sceneRenderer.modelLoader.preloadModels();
   }
 
   async _refreshHistoryVisibility() {
@@ -818,6 +821,8 @@ export class AppController {
 
   leaveSession({ notifyPeer = true } = {}) {
     this.arController.activeStrategy?.stop();
+    this.arController.activeStrategy = null;
+    this.sceneRenderer.dispose();
     this.hudView.resetArAlertState();
     this._sceneInitialized = false;
     this._sceneInitPromise = null;

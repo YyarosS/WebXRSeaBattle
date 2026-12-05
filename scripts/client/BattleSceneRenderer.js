@@ -23,6 +23,7 @@ export class BattleSceneRenderer {
     this._enemyGridGroup = null;
     this._ownCells = [];
     this._enemyCells = [];
+    this._cellMaterials = null;
     this._ownShipsGroup = null;
     this._enemyShipsGroup = null;
     this._ownMarkersGroup = null;
@@ -84,6 +85,19 @@ export class BattleSceneRenderer {
     rim.position.set(-5, 4, -4);
     this.scene.add(hemi, dir, rim);
 
+    this._cellMaterials = Object.fromEntries(
+      Object.entries(CELL_COLORS).map(([state, color]) => [
+        state,
+        new THREE.MeshStandardMaterial({
+          color,
+          metalness: 0.15,
+          roughness: 0.25,
+          transparent: true,
+          opacity: state === CellState.BLOCKED ? 0.38 : 0.74,
+        }),
+      ]),
+    );
+
     this.sceneRoot = new THREE.Group();
     this.scene.add(this.sceneRoot);
 
@@ -115,11 +129,12 @@ export class BattleSceneRenderer {
     };
     this._rafId = requestAnimationFrame(animate);
 
-    // Ждём загрузки всех 3D-моделей и перерисовываем сцену
-    await this.modelLoader.preloadModels();
-    if (this._lastView) {
-      this.renderState(this._lastView);
-    }
+    // Загружаем 3D-модели в фоне, не блокируя показ сцены и запуск AR
+    this.modelLoader.preloadModels().then(() => {
+      if (this._lastView) {
+        this.renderState(this._lastView);
+      }
+    });
   }
 
   _createBoardGroup(offsetZ, kind, accentHex) {
@@ -165,21 +180,15 @@ export class BattleSceneRenderer {
     rightBar.position.set(halfSpan, 0.0, 0);
     group.add(topBar, botBar, leftBar, rightBar);
 
-    // Сетка клеток 10x10
+    // Сетка клеток 10x10 (разделяем 6 материалов по состояниям вместо 200 уникальных)
     const geom = new THREE.BoxGeometry(this._cellSize, 0.024, this._cellSize);
+    const defaultMat = this._cellMaterials[CellState.EMPTY];
     const list = kind === 'own' ? this._ownCells : this._enemyCells;
     list.length = 0;
 
     for (let y = 0; y < 10; y += 1) {
       for (let x = 0; x < 10; x += 1) {
-        const mat = new THREE.MeshStandardMaterial({
-          color: CELL_COLORS[CellState.EMPTY],
-          metalness: 0.15,
-          roughness: 0.25,
-          transparent: true,
-          opacity: 0.72,
-        });
-        const mesh = new THREE.Mesh(geom, mat);
+        const mesh = new THREE.Mesh(geom, defaultMat);
         mesh.position.set(x * this._step - this._halfBoard, 0.004, y * this._step - this._halfBoard);
         mesh.userData = { x, y, kind };
         group.add(mesh);
@@ -393,12 +402,12 @@ export class BattleSceneRenderer {
   }
 
   _applyGridColors(meshes, grid) {
-    if (!Array.isArray(grid) || grid.length === 0) return;
+    if (!Array.isArray(grid) || grid.length === 0 || !this._cellMaterials) return;
+    const fallbackMat = this._cellMaterials[CellState.EMPTY];
     for (const mesh of meshes) {
       const { x, y } = mesh.userData;
       const state = grid[y]?.[x] || CellState.EMPTY;
-      mesh.material.color.setHex(CELL_COLORS[state] ?? CELL_COLORS[CellState.EMPTY]);
-      mesh.material.opacity = state === CellState.BLOCKED ? 0.38 : 0.74;
+      mesh.material = this._cellMaterials[state] || fallbackMat;
     }
   }
 
@@ -487,7 +496,16 @@ export class BattleSceneRenderer {
   }
 
   dispose() {
-    if (this._rafId) cancelAnimationFrame(this._rafId);
-    if (this.renderer) this.renderer.dispose();
+    if (this._rafId) {
+      cancelAnimationFrame(this._rafId);
+      this._rafId = null;
+    }
+    if (this.renderer) {
+      this.renderer.dispose();
+      this.renderer = null;
+    }
+    this._layoutInitialized = false;
+    this._externalRenderActive = false;
+    this._externalCamera = null;
   }
 }
