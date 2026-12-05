@@ -63,10 +63,14 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
     this._listeners = [];
   }
 
-  async _waitForXr8(timeoutMs = 15000) {
+  async _waitForXr8(timeoutMs = 12000) {
     let XR8 = typeof window !== 'undefined' ? window.XR8 : null;
 
     if (!XR8) {
+      if (typeof window !== 'undefined' && window.__xr8LoadError) {
+        throw new Error(window.__xr8LoadError);
+      }
+
       XR8 = await new Promise((resolve, reject) => {
         let settled = false;
         const done = (ok, val) => {
@@ -76,6 +80,7 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
           clearInterval(poll);
           window.removeEventListener('xrloaded', onLoaded);
           window.removeEventListener('XRloaded', onLoaded);
+          window.removeEventListener('xrloaderror', onLoadError);
           if (ok) resolve(val);
           else reject(val);
         };
@@ -84,21 +89,32 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
           if (window.XR8) done(true, window.XR8);
         };
 
+        const onLoadError = () => {
+          done(false, new Error(window.__xr8LoadError || 'Ошибка загрузки 8th Wall XR8'));
+        };
+
         const timer = setTimeout(() => {
           done(false, new Error('8th Wall XR8 не загрузился (таймаут)'));
         }, timeoutMs);
 
         const poll = setInterval(() => {
           if (window.XR8) done(true, window.XR8);
-        }, 150);
+          else if (window.__xr8LoadError) onLoadError();
+        }, 100);
 
         window.addEventListener('xrloaded', onLoaded, { once: true });
         window.addEventListener('XRloaded', onLoaded, { once: true });
+        window.addEventListener('xrloaderror', onLoadError, { once: true });
       });
     }
 
     if (!XR8.XrController && typeof XR8.loadChunk === 'function') {
-      await XR8.loadChunk('slam');
+      await Promise.race([
+        XR8.loadChunk('slam'),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('Таймаут загрузки SLAM-модуля 8th Wall')), 10000),
+        ),
+      ]);
     }
     if (!XR8.XrController) {
       throw new Error('8th Wall SLAM-модуль (XrController) недоступен');

@@ -294,8 +294,13 @@ export class MqttRelayTransport extends IPeerTransport {
     this.brokers = brokers;
     this.client = null;
     this._localPeerId = '';
+    this._activeBrokerIndex = -1;
+    this._outbox = [];
+    this._closed = false;
     this._messageHandlers = [];
     this._disconnectHandlers = [];
+    this._reconnectHandlers = [];
+    this._wakeHandler = null;
   }
 
   _requireMqtt() {
@@ -306,14 +311,48 @@ export class MqttRelayTransport extends IPeerTransport {
     return mqttLib;
   }
 
-  _connectToBroker(brokerUrl, localPeerId, timeoutMs = 6000) {
+  _flushOutbox() {
+    if (!this.client || !this.client.connected || this._outbox.length === 0) return;
+    const pending = this._outbox.splice(0, this._outbox.length);
+    for (const { topic, payload } of pending) {
+      this.client.publish(topic, payload, { qos: 1 });
+    }
+  }
+
+  _bindWakeListeners() {
+    if (this._wakeHandler || typeof window === 'undefined') return;
+    this._wakeHandler = () => {
+      if (this._closed || !this.client) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (!this.client.connected && typeof this.client.reconnect === 'function') {
+        try { this.client.reconnect(); } catch { /* ignore */ }
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this._wakeHandler);
+    }
+    window.addEventListener('online', this._wakeHandler);
+  }
+
+  _unbindWakeListeners() {
+    if (!this._wakeHandler || typeof window === 'undefined') return;
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this._wakeHandler);
+    }
+    window.removeEventListener('online', this._wakeHandler);
+    this._wakeHandler = null;
+  }
+
+  _connectToBroker(brokerUrl, localPeerId, timeoutMs = 5000) {
     const mqttLib = this._requireMqtt();
     return new Promise((resolve, reject) => {
       let settled = false;
       const clientId = `sb_${localPeerId}_${Math.random().toString(36).slice(2, 7)}`;
+      const inboxTopic = `${MQTT_TOPIC_PREFIX}${localPeerId}`;
       const client = mqttLib.connect(brokerUrl, {
         clientId,
         clean: true,
+        keepalive: 20,
         connectTimeout: timeoutMs,
         reconnectPeriod: 0,
       });
@@ -330,15 +369,41 @@ export class MqttRelayTransport extends IPeerTransport {
         done(reject, new Error(`Таймаут брокера ${brokerUrl}`));
       }, timeoutMs);
 
+      // Подписываемся на входящие сообщения ДО subscribe, чтобы не потерять первый пакет
+      client.on('message', (_topic, payloadBuf) => {
+        if (this.client !== client) return;
+        try {
+          const text = typeof payloadBuf === 'string' ? payloadBuf : payloadBuf.toString();
+          const envelope = JSON.parse(text);
+          if (!envelope || envelope.from === this._localPeerId) return;
+          this._messageHandlers.forEach((cb) => cb(envelope.from, envelope.msg));
+        } catch {
+          // Игнорируем некорректные пакеты
+        }
+      });
+
       client.on('connect', () => {
-        const inboxTopic = `${MQTT_TOPIC_PREFIX}${localPeerId}`;
+        const isReconnect = settled;
         client.subscribe(inboxTopic, { qos: 1 }, (err) => {
           if (err) {
-            try { client.end(true); } catch { /* ignore */ }
-            done(reject, err);
+            if (!settled) {
+              try { client.end(true); } catch { /* ignore */ }
+              done(reject, err);
+            }
             return;
           }
-          done(resolve, client);
+          if (!settled) {
+            // После успешного первичного подключения включаем автопереподключение при обрывах
+            if (client.options) {
+              client.options.reconnectPeriod = 2000;
+            }
+            done(resolve, client);
+          } else if (this.client === client && !this._closed) {
+            this._flushOutbox();
+            if (isReconnect) {
+              this._reconnectHandlers.forEach((cb) => cb());
+            }
+          }
         });
       });
 
@@ -351,12 +416,24 @@ export class MqttRelayTransport extends IPeerTransport {
     });
   }
 
-  async _open(localPeerId) {
+  _disconnectCurrentClient() {
+    if (!this.client) return;
+    const prev = this.client;
+    this.client = null;
+    try { prev.end(true); } catch { /* ignore */ }
+  }
+
+  async _open(localPeerId, startBrokerIndex = 0) {
+    this._closed = false;
     this._localPeerId = localPeerId;
+    this._disconnectCurrentClient();
+
     let lastErr = null;
-    for (const brokerUrl of this.brokers) {
+    for (let i = startBrokerIndex; i < this.brokers.length; i += 1) {
+      const brokerUrl = this.brokers[i];
       try {
         this.client = await this._connectToBroker(brokerUrl, localPeerId);
+        this._activeBrokerIndex = i;
         break;
       } catch (err) {
         lastErr = err;
@@ -369,33 +446,43 @@ export class MqttRelayTransport extends IPeerTransport {
       );
     }
 
-    this.client.on('message', (_topic, payloadBuf) => {
-      try {
-        const text = typeof payloadBuf === 'string' ? payloadBuf : payloadBuf.toString();
-        const envelope = JSON.parse(text);
-        if (!envelope || envelope.from === this._localPeerId) return;
-        this._messageHandlers.forEach((cb) => cb(envelope.from, envelope.msg));
-      } catch {
-        // Игнорируем некорректные пакеты
-      }
-    });
+    this._bindWakeListeners();
+    this._flushOutbox();
+  }
+
+  async switchToNextBroker() {
+    if (this._closed || !this._localPeerId) return false;
+    const nextIndex = this._activeBrokerIndex + 1;
+    if (nextIndex >= this.brokers.length) return false;
+    try {
+      await this._open(this._localPeerId, nextIndex);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async host(peerId) {
-    await this._open(peerId);
+    await this._open(peerId, 0);
   }
 
   async connect(peerId) {
     const guestId = `guest-${Math.random().toString(36).slice(2, 9)}`;
-    await this._open(guestId);
+    await this._open(guestId, 0);
     this._remotePeerId = peerId;
   }
 
   send(peerId, msg) {
-    if (!this.client || !this.client.connected) return;
+    if (this._closed) return;
     const topic = `${MQTT_TOPIC_PREFIX}${peerId}`;
     const payload = JSON.stringify({ from: this._localPeerId, msg });
-    this.client.publish(topic, payload, { qos: 1 });
+    if (this.client && this.client.connected) {
+      this.client.publish(topic, payload, { qos: 1 });
+      return;
+    }
+    if (this._outbox.length < 50) {
+      this._outbox.push({ topic, payload });
+    }
   }
 
   onMessage(cb) {
@@ -406,9 +493,17 @@ export class MqttRelayTransport extends IPeerTransport {
     this._disconnectHandlers.push(cb);
   }
 
+  onReconnect(cb) {
+    this._reconnectHandlers.push(cb);
+  }
+
   close() {
+    this._closed = true;
+    this._unbindWakeListeners();
+    this._outbox = [];
     this._messageHandlers = [];
     this._disconnectHandlers = [];
+    this._reconnectHandlers = [];
     if (this.client) {
       const client = this.client;
       this.client = null;

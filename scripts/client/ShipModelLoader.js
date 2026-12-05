@@ -11,6 +11,7 @@ export class ShipModelLoader {
     this.THREE = THREE;
     this.gltfLoader = GLTFLoader ? new GLTFLoader() : null;
     this.modelCache = new Map();
+    this._metricsCache = new Map();
     this._preloadPromise = null;
   }
 
@@ -25,7 +26,16 @@ export class ShipModelLoader {
           this.gltfLoader.load(
             url,
             (gltf) => {
-              this.modelCache.set(Number(size), gltf.scene);
+              const numSize = Number(size);
+              this.modelCache.set(numSize, gltf.scene);
+              if (this.THREE) {
+                const box = new this.THREE.Box3().setFromObject(gltf.scene);
+                const dims = new this.THREE.Vector3();
+                const center = new this.THREE.Vector3();
+                box.getSize(dims);
+                box.getCenter(center);
+                this._metricsCache.set(gltf.scene, { dims, center, minY: box.min.y });
+              }
               resolve();
             },
             undefined,
@@ -83,11 +93,17 @@ export class ShipModelLoader {
         }
       });
 
-      const box = new THREE.Box3().setFromObject(model);
-      const dims = new THREE.Vector3();
-      const center = new THREE.Vector3();
-      box.getSize(dims);
-      box.getCenter(center);
+      let metrics = this._metricsCache.get(cached);
+      if (!metrics) {
+        const box = new THREE.Box3().setFromObject(model);
+        const dims = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        box.getSize(dims);
+        box.getCenter(center);
+        metrics = { dims, center, minY: box.min.y };
+        this._metricsCache.set(cached, metrics);
+      }
+      const { dims, center, minY } = metrics;
 
       // Модели вытянуты вдоль Z (dims.z > dims.x) или вдоль X (dims.x > dims.z).
       // Нормализуем так, чтобы внутри wrapper корабль всегда смотрел вдоль оси +X (HORIZONTAL).
@@ -103,7 +119,7 @@ export class ShipModelLoader {
       const scaleY = Math.min(scaleLen, scaleWidth * 1.15);
 
       // Центрируем модель по X/Z и ставим киль на y = 0
-      model.position.set(-center.x, -box.min.y, -center.z);
+      model.position.set(-center.x, -minY, -center.z);
 
       const pivot = new THREE.Group();
       pivot.add(model);

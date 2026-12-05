@@ -4,6 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Морской бой — WebAR</title>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="preload" href="vendor/8thwall/xr.js" as="script">
+  <link rel="modulepreload" href="vendor/8thwall/xr-slam.js">
   <link rel="stylesheet" href="styles/main.css">
   <script type="importmap">
     {
@@ -15,7 +18,12 @@
   </script>
   <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
-  <script src="https://cdn.jsdelivr.net/npm/@8thwall/engine-binary@1/dist/xr.js" async crossorigin="anonymous" data-preload-chunks="slam"></script>
+  <script
+    src="vendor/8thwall/xr.js"
+    async
+    data-preload-chunks="slam"
+    onerror="window.__xr8LoadError = 'Не удалось загрузить скрипт 8th Wall (xr.js)'; window.dispatchEvent(new CustomEvent('xrloaderror'));"
+  ></script>
 </head>
 <body>
   <main class="app">
