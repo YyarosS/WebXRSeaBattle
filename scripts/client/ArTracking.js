@@ -62,6 +62,17 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
     this.userScale = 1;
     this._THREE = null;
     this._needsInitialPlacement = false;
+    this._anchorDist = 0;
+    this._wasOutOfView = false;
+    this._prevCamPos = null;
+    this._hasPrevCamPos = false;
+    this._prevTrackingNormal = false;
+    this._stabilizeFrames = 0;
+    this._frustum = null;
+    this._projScreenMatrix = null;
+    this._tmpCamPos = null;
+    this._tmpVec = null;
+    this._tmpDir = null;
     this._listeners = [];
   }
 
@@ -140,6 +151,17 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
     this._THREE = THREE;
     this._tracking = false;
     this._needsInitialPlacement = true;
+    this._anchorDist = 0;
+    this._wasOutOfView = false;
+    this._prevCamPos = new THREE.Vector3();
+    this._hasPrevCamPos = false;
+    this._prevTrackingNormal = false;
+    this._stabilizeFrames = 0;
+    this._tmpCamPos = new THREE.Vector3();
+    this._tmpVec = new THREE.Vector3();
+    this._tmpDir = new THREE.Vector3();
+    this._frustum = typeof THREE.Frustum === 'function' ? new THREE.Frustum() : null;
+    this._projScreenMatrix = typeof THREE.Matrix4 === 'function' ? new THREE.Matrix4() : null;
 
     const hostEl = video.parentElement;
     const canvas = document.createElement('canvas');
@@ -253,14 +275,19 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
         onUpdate: ({ processCpuResult }) => {
           const reality = processCpuResult?.reality;
           if (!reality) return;
+          const xrScene = XR8.Threejs.xrScene();
+          const status = reality.trackingStatus;
+          const isNormal = status ? status === 'NORMAL' : this._tracking;
+
           if (this._needsInitialPlacement && reality.position && reality.rotation) {
-            const xrScene = XR8.Threejs.xrScene();
             if (xrScene?.camera) {
               this._placeRootInFrontOfCamera(xrScene.camera);
               this._needsInitialPlacement = false;
             }
+          } else if (xrScene?.camera) {
+            this._stabilizeRootDistance(xrScene.camera, isNormal);
           }
-          const status = reality.trackingStatus;
+
           if (!status) return;
           this._setTracking(status === 'NORMAL');
         },
@@ -332,23 +359,171 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
     this._sceneRoot.rotation.set(0, yaw, 0);
     this._sceneRoot.scale.setScalar(this._baseScale * this.userScale);
     this._sceneRoot.visible = true;
+
+    const placedDist = typeof camPos.distanceTo === 'function'
+      ? camPos.distanceTo(this._sceneRoot.position)
+      : Math.hypot(
+        camPos.x - this._sceneRoot.position.x,
+        camPos.y - this._sceneRoot.position.y,
+        camPos.z - this._sceneRoot.position.z,
+      );
+    if (Number.isFinite(placedDist) && placedDist > 0.1) {
+      this._anchorDist = placedDist;
+    }
+    this._wasOutOfView = false;
+    this._stabilizeFrames = 0;
+    if (this._prevCamPos) {
+      this._prevCamPos.copy(camPos);
+      this._hasPrevCamPos = true;
+    }
+  }
+
+  _evaluateRootVisibility(camera) {
+    if (!this._sceneRoot || !camera || !this._THREE) {
+      return { anyVisible: true, centerCentered: true };
+    }
+    if (!this._frustum || !this._projScreenMatrix || !this._tmpVec) {
+      return { anyVisible: true, centerCentered: true };
+    }
+    if (!camera.projectionMatrix || !camera.matrixWorldInverse) {
+      return { anyVisible: true, centerCentered: true };
+    }
+
+    camera.updateMatrixWorld(true);
+    this._sceneRoot.updateMatrixWorld(true);
+    this._projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this._frustum.setFromProjectionMatrix(this._projScreenMatrix);
+
+    // Контрольные точки в локальных координатах sceneRoot: центр и 4 угла обоих полей
+    const samplePoints = [
+      [0, 0, 0],
+      [-1.3, 0, -2.6],
+      [1.3, 0, -2.6],
+      [-1.3, 0, 2.6],
+      [1.3, 0, 2.6],
+    ];
+
+    let anyVisible = false;
+    let centerCentered = false;
+    for (let i = 0; i < samplePoints.length; i += 1) {
+      const [lx, ly, lz] = samplePoints[i];
+      this._tmpVec.set(lx, ly, lz);
+      if (typeof this._sceneRoot.localToWorld === 'function') {
+        this._sceneRoot.localToWorld(this._tmpVec);
+      } else {
+        this._tmpVec.x += this._sceneRoot.position.x;
+        this._tmpVec.y += this._sceneRoot.position.y;
+        this._tmpVec.z += this._sceneRoot.position.z;
+      }
+
+      if (this._frustum.containsPoint(this._tmpVec)) {
+        anyVisible = true;
+        if (i === 0 && typeof this._tmpVec.project === 'function') {
+          this._tmpVec.project(camera);
+          centerCentered =
+            Math.abs(this._tmpVec.x) < 0.72 &&
+            Math.abs(this._tmpVec.y) < 0.72 &&
+            this._tmpVec.z >= -1 &&
+            this._tmpVec.z <= 1;
+        }
+      }
+    }
+
+    return { anyVisible, centerCentered };
+  }
+
+  _stabilizeRootDistance(camera, trackingNormal) {
+    if (!this._sceneRoot || !camera || !this._THREE) return;
+    if (!this._tmpCamPos) this._tmpCamPos = new this._THREE.Vector3();
+    if (!this._tmpDir) this._tmpDir = new this._THREE.Vector3();
+    if (!this._prevCamPos) this._prevCamPos = new this._THREE.Vector3();
+
+    camera.updateMatrixWorld(true);
+    camera.getWorldPosition(this._tmpCamPos);
+
+    const rootPos = this._sceneRoot.position;
+    const dx = rootPos.x - this._tmpCamPos.x;
+    const dy = rootPos.y - this._tmpCamPos.y;
+    const dz = rootPos.z - this._tmpCamPos.z;
+    const currDist = Math.hypot(dx, dy, dz);
+    if (!Number.isFinite(currDist) || currDist < 0.05) return;
+
+    if (this._anchorDist <= 0) {
+      this._anchorDist = currDist;
+    }
+
+    const jumpDist = this._hasPrevCamPos
+      ? Math.hypot(
+        this._tmpCamPos.x - this._prevCamPos.x,
+        this._tmpCamPos.y - this._prevCamPos.y,
+        this._tmpCamPos.z - this._prevCamPos.z,
+      )
+      : 0;
+    const relocalized = (!this._prevTrackingNormal && trackingNormal) || jumpDist > 0.35;
+
+    const { anyVisible, centerCentered } = this._evaluateRootVisibility(camera);
+
+    if (!anyVisible) {
+      // Поле полностью ушло из кадра — фиксируем флаг, опорную дистанцию не перезаписываем
+      this._wasOutOfView = true;
+    } else {
+      if (this._wasOutOfView || relocalized) {
+        // При возврате поля в кадр или релокализации SLAM компенсируем дрейф дистанции
+        this._stabilizeFrames = 15;
+        this._wasOutOfView = false;
+      }
+
+      if (this._stabilizeFrames > 0) {
+        const relDiff = Math.abs(currDist - this._anchorDist) / Math.max(this._anchorDist, 0.05);
+        if (relDiff > 0.04) {
+          const invLen = 1 / currDist;
+          this._tmpDir.set(dx * invLen, dy * invLen, dz * invLen);
+          this._sceneRoot.position.set(
+            this._tmpCamPos.x + this._tmpDir.x * this._anchorDist,
+            this._tmpCamPos.y + this._tmpDir.y * this._anchorDist,
+            this._tmpCamPos.z + this._tmpDir.z * this._anchorDist,
+          );
+          this._sceneRoot.scale.setScalar(this._baseScale * this.userScale);
+        }
+        this._stabilizeFrames -= 1;
+      } else if (trackingNormal && centerCentered && jumpDist < 0.08) {
+        // При стабильном просмотре поля в центре кадра разрешаем свободное 6DoF приближение/отдаление
+        this._anchorDist = currDist;
+      }
+    }
+
+    this._prevCamPos.copy(this._tmpCamPos);
+    this._hasPrevCamPos = true;
+    this._prevTrackingNormal = Boolean(trackingNormal);
   }
 
   resetSurface() {
     if (!this._running || !window.XR8?.XrController) return;
     try {
+      window.XR8.XrController.recenter();
+      this._needsInitialPlacement = true;
+      this._wasOutOfView = false;
+      this._stabilizeFrames = 0;
       const xrScene = window.XR8.Threejs?.xrScene?.();
       if (xrScene?.camera) {
         this._placeRootInFrontOfCamera(xrScene.camera);
-      } else {
-        window.XR8.XrController.recenter();
-        this._needsInitialPlacement = true;
       }
     } catch { /* ignore */ }
   }
 
   stop() {
     this._running = false;
+    this._anchorDist = 0;
+    this._wasOutOfView = false;
+    this._hasPrevCamPos = false;
+    this._prevTrackingNormal = false;
+    this._stabilizeFrames = 0;
+    this._prevCamPos = null;
+    this._frustum = null;
+    this._projScreenMatrix = null;
+    this._tmpCamPos = null;
+    this._tmpVec = null;
+    this._tmpDir = null;
     if (this._resizeHandler) {
       window.removeEventListener('resize', this._resizeHandler);
       this._resizeHandler = null;

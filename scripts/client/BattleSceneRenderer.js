@@ -34,6 +34,8 @@ export class BattleSceneRenderer {
     this._animatedShips = [];
     this._animatedFires = [];
     this._projectiles = [];
+    this._waterMounts = [];
+    this._waterSurfaces = [];
     this._lastView = null;
     this._externalCamera = null;
     this._externalRenderActive = false;
@@ -88,6 +90,14 @@ export class BattleSceneRenderer {
     rim.position.set(-5, 4, -4);
     this.scene.add(hemi, dir, rim);
 
+    const cellOpacities = {
+      [CellState.EMPTY]: 0.22,
+      [CellState.SHIP]: 0.36,
+      [CellState.MISS]: 0.46,
+      [CellState.HIT]: 0.78,
+      [CellState.SUNK]: 0.80,
+      [CellState.BLOCKED]: 0.38,
+    };
     this._cellMaterials = Object.fromEntries(
       Object.entries(CELL_COLORS).map(([state, color]) => [
         state,
@@ -96,7 +106,7 @@ export class BattleSceneRenderer {
           metalness: 0.15,
           roughness: 0.25,
           transparent: true,
-          opacity: state === CellState.BLOCKED ? 0.38 : 0.74,
+          opacity: cellOpacities[state] ?? 0.5,
         }),
       ]),
     );
@@ -132,8 +142,10 @@ export class BattleSceneRenderer {
     };
     this._rafId = requestAnimationFrame(animate);
 
-    // Загружаем 3D-модели в фоне, не блокируя показ сцены и запуск AR
+    // Загружаем 3D-модели и шейдер воды в фоне, не блокируя показ сцены и запуск AR
+    this._applyLoadedWaterSurface();
     this.modelLoader.preloadModels().then(() => {
+      this._applyLoadedWaterSurface();
       if (this._lastView) {
         this.renderState(this._lastView);
       }
@@ -147,18 +159,28 @@ export class BattleSceneRenderer {
 
     const boardSpan = 10 * this._step;
 
-    // Морская подложка (глубокая вода)
-    const baseGeom = new THREE.BoxGeometry(boardSpan + 0.16, 0.06, boardSpan + 0.16);
+    // Морская подложка (глубокое основание поля под слоем воды)
+    const baseGeom = new THREE.BoxGeometry(boardSpan + 0.16, 0.05, boardSpan + 0.16);
     const baseMat = new THREE.MeshStandardMaterial({
-      color: 0x0b2238,
+      color: 0x071a2d,
       metalness: 0.25,
       roughness: 0.35,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.92,
     });
     const baseMesh = new THREE.Mesh(baseGeom, baseMat);
-    baseMesh.position.y = -0.04;
+    baseMesh.position.y = -0.052;
     group.add(baseMesh);
+
+    // Контейнер для анимированной поверхности воды из Blender (water_surface.glb)
+    const waterMount = new THREE.Group();
+    waterMount.position.y = -0.018;
+    group.add(waterMount);
+    this._waterMounts.push({
+      mount: waterMount,
+      span: boardSpan + 0.14,
+      phase: kind === 'own' ? 0.0 : 1.7,
+    });
 
     // Светящаяся рамка вокруг поля (бирюзовая — свой флот, коралловая — враг)
     const frameThick = 0.045;
@@ -448,6 +470,144 @@ export class BattleSceneRenderer {
     });
   }
 
+  _applyLoadedWaterSurface() {
+    const THREE = this.THREE;
+    const template = this.modelLoader.getWaterTemplate();
+    if (!THREE || !template || this._waterMounts.length === 0) return;
+
+    this._waterSurfaces.length = 0;
+
+    // Вычисляем масштаб исходной модели воды из Blender под размер поля
+    let scaleX = 1;
+    let scaleZ = 1;
+    let centerX = 0;
+    let centerZ = 0;
+    let minY = 0;
+    if (typeof THREE.Box3 === 'function' && typeof THREE.Vector3 === 'function') {
+      const box = new THREE.Box3().setFromObject(template);
+      const dims = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(dims);
+      box.getCenter(center);
+      centerX = center.x;
+      centerZ = center.z;
+      minY = box.min.y;
+      scaleX = dims.x > 0.001 ? 1 / dims.x : 1;
+      scaleZ = dims.z > 0.001 ? 1 / dims.z : 1;
+    }
+
+    for (const slot of this._waterMounts) {
+      const { mount, span, phase } = slot;
+      while (mount.children.length > 0) {
+        mount.remove(mount.children[0]);
+      }
+
+      const primary = this._createWaterLayer(template, {
+        span,
+        scaleX,
+        scaleZ,
+        centerX,
+        centerZ,
+        minY,
+        repeat: 1.55,
+        opacity: 0.94,
+        yOffset: 0,
+        depthWrite: true,
+        animateVertices: true,
+      });
+
+      const secondary = this._createWaterLayer(template, {
+        span,
+        scaleX,
+        scaleZ,
+        centerX,
+        centerZ,
+        minY,
+        repeat: 2.15,
+        opacity: 0.34,
+        yOffset: 0.005,
+        depthWrite: false,
+        animateVertices: false,
+      });
+
+      mount.add(primary.group, secondary.group);
+      this._waterSurfaces.push({
+        phase,
+        primary,
+        secondary,
+      });
+    }
+  }
+
+  _createWaterLayer(template, opts) {
+    const THREE = this.THREE;
+    const {
+      span, scaleX, scaleZ, centerX, centerZ, minY,
+      repeat, opacity, yOffset, depthWrite, animateVertices,
+    } = opts;
+
+    const cloneTex = (tex) => {
+      if (!tex) return null;
+      const cloned = typeof tex.clone === 'function' ? tex.clone() : tex;
+      if (THREE.RepeatWrapping !== undefined) {
+        cloned.wrapS = THREE.RepeatWrapping;
+        cloned.wrapT = THREE.RepeatWrapping;
+      }
+      if (cloned.repeat && typeof cloned.repeat.set === 'function') {
+        cloned.repeat.set(repeat, repeat);
+      }
+      cloned.needsUpdate = true;
+      return cloned;
+    };
+
+    const model = template.clone(true);
+    const materials = [];
+    const waveMeshes = [];
+
+    model.traverse((node) => {
+      if (!node.isMesh) return;
+      node.receiveShadow = true;
+
+      if (animateVertices && node.geometry) {
+        if (typeof node.geometry.clone === 'function') {
+          node.geometry = node.geometry.clone();
+        }
+        const posAttr = node.geometry.attributes?.position;
+        if (posAttr?.array) {
+          waveMeshes.push({
+            posAttr,
+            basePositions: Float32Array.from(posAttr.array),
+          });
+        }
+      }
+
+      if (node.material) {
+        const mats = Array.isArray(node.material) ? node.material : [node.material];
+        const clonedMats = mats.map((m) => {
+          const c = typeof m.clone === 'function' ? m.clone() : m;
+          c.map = cloneTex(c.map);
+          c.normalMap = cloneTex(c.normalMap);
+          c.roughnessMap = cloneTex(c.roughnessMap);
+          c.transparent = true;
+          c.opacity = opacity;
+          c.depthWrite = depthWrite;
+          materials.push(c);
+          return c;
+        });
+        node.material = Array.isArray(node.material) ? clonedMats : clonedMats[0];
+      }
+    });
+
+    model.position.set(-centerX, -minY, -centerZ);
+
+    const group = new THREE.Group();
+    group.add(model);
+    group.scale.set(span * scaleX, 1, span * scaleZ);
+    group.position.y = yOffset;
+
+    return { group, materials, waveMeshes };
+  }
+
   _tickAnimations(t) {
     // Плавная смена ближнего/дальнего поля при переходе хода
     if (this._ownGridGroup) {
@@ -455,6 +615,51 @@ export class BattleSceneRenderer {
     }
     if (this._enemyGridGroup) {
       this._enemyGridGroup.position.z += (this._enemyTargetZ - this._enemyGridGroup.position.z) * 0.14;
+    }
+
+    // Анимация воды (перекрёстный скроллинг UV-карт, пульсация бликов и 3D-волны вершин)
+    for (const water of this._waterSurfaces) {
+      const { phase, primary, secondary } = water;
+
+      for (const mat of primary.materials) {
+        if (mat.map?.offset?.set) {
+          mat.map.offset.set((t * 0.028 + phase * 0.1) % 1, (t * 0.017) % 1);
+        }
+        if (mat.normalMap?.offset?.set) {
+          mat.normalMap.offset.set((t * 0.046 + phase * 0.1) % 1, (-t * 0.031) % 1);
+        }
+        if (mat.roughnessMap?.offset?.set) {
+          mat.roughnessMap.offset.set((t * 0.028 + phase * 0.1) % 1, (t * 0.017) % 1);
+        }
+        if (mat.normalScale?.set) {
+          const ns = 0.88 + Math.sin(t * 1.4 + phase) * 0.14;
+          mat.normalScale.set(ns, ns);
+        }
+      }
+
+      for (const mat of secondary.materials) {
+        if (mat.map?.offset?.set) {
+          mat.map.offset.set((-t * 0.021 + phase * 0.3) % 1, (t * 0.032) % 1);
+        }
+        if (mat.normalMap?.offset?.set) {
+          mat.normalMap.offset.set((-t * 0.039 + phase * 0.3) % 1, (-t * 0.044) % 1);
+        }
+        mat.opacity = 0.30 + Math.sin(t * 1.2 + phase) * 0.06;
+      }
+
+      for (const wm of primary.waveMeshes) {
+        const arr = wm.posAttr.array;
+        const base = wm.basePositions;
+        for (let i = 0; i < arr.length; i += 3) {
+          const vx = base[i];
+          const vy = base[i + 1];
+          const vz = base[i + 2];
+          arr[i + 1] = vy
+            + Math.sin(vx * 2.5 + t * 1.9 + phase) * 0.0045
+            + Math.cos(vz * 2.3 - t * 1.5 + phase * 0.7) * 0.0045;
+        }
+        wm.posAttr.needsUpdate = true;
+      }
     }
 
     // Плавная качка кораблей на воде
@@ -514,6 +719,8 @@ export class BattleSceneRenderer {
     this._animatedShips = [];
     this._animatedFires = [];
     this._projectiles = [];
+    this._waterMounts = [];
+    this._waterSurfaces = [];
     this._lastView = null;
     this.scene = null;
     this.camera = null;

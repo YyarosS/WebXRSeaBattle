@@ -6,13 +6,20 @@ const MODEL_PATHS = {
   3: './Models/LP_Models/ship_3cell.glb',
 };
 
+const WATER_MODEL_PATH = './Models/LP_Models/water_surface.glb';
+
 export class ShipModelLoader {
   constructor(THREE = null, GLTFLoader = null) {
     this.THREE = THREE;
     this.gltfLoader = GLTFLoader ? new GLTFLoader() : null;
     this.modelCache = new Map();
+    this.waterTemplate = null;
     this._metricsCache = new Map();
     this._preloadPromise = null;
+  }
+
+  getWaterTemplate() {
+    return this.waterTemplate;
   }
 
   preloadModels() {
@@ -20,35 +27,50 @@ export class ShipModelLoader {
     if (this._preloadPromise) return this._preloadPromise;
 
     const entries = Object.entries(MODEL_PATHS);
-    this._preloadPromise = Promise.all(
-      entries.map(([size, url]) =>
-        new Promise((resolve) => {
-          this.gltfLoader.load(
-            url,
-            (gltf) => {
-              const numSize = Number(size);
-              this.modelCache.set(numSize, gltf.scene);
-              if (this.THREE) {
-                const box = new this.THREE.Box3().setFromObject(gltf.scene);
-                const dims = new this.THREE.Vector3();
-                const center = new this.THREE.Vector3();
-                box.getSize(dims);
-                box.getCenter(center);
-                this._metricsCache.set(gltf.scene, { dims, center, minY: box.min.y });
-              }
-              resolve();
-            },
-            undefined,
-            (err) => {
-              if (size !== '4') {
-                console.warn(`Не удалось загрузить 3D-модель ${url}:`, err);
-              }
-              resolve();
-            },
-          );
-        }),
-      ),
+    const shipTasks = entries.map(([size, url]) =>
+      new Promise((resolve) => {
+        this.gltfLoader.load(
+          url,
+          (gltf) => {
+            const numSize = Number(size);
+            this.modelCache.set(numSize, gltf.scene);
+            if (this.THREE) {
+              const box = new this.THREE.Box3().setFromObject(gltf.scene);
+              const dims = new this.THREE.Vector3();
+              const center = new this.THREE.Vector3();
+              box.getSize(dims);
+              box.getCenter(center);
+              this._metricsCache.set(gltf.scene, { dims, center, minY: box.min.y });
+            }
+            resolve();
+          },
+          undefined,
+          (err) => {
+            if (size !== '4') {
+              console.warn(`Не удалось загрузить 3D-модель ${url}:`, err);
+            }
+            resolve();
+          },
+        );
+      }),
     );
+
+    const waterTask = new Promise((resolve) => {
+      this.gltfLoader.load(
+        WATER_MODEL_PATH,
+        (gltf) => {
+          this.waterTemplate = gltf.scene;
+          resolve();
+        },
+        undefined,
+        (err) => {
+          console.warn(`Не удалось загрузить шейдер воды ${WATER_MODEL_PATH}:`, err);
+          resolve();
+        },
+      );
+    });
+
+    this._preloadPromise = Promise.all([...shipTasks, waterTask]);
     return this._preloadPromise;
   }
 
