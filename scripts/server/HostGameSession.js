@@ -37,6 +37,13 @@ export class HostGameSession {
     this.transport.onDisconnect((peerId) => {
       this._handlePeerLeft(peerId);
     });
+    if (typeof this.transport.onReconnect === 'function') {
+      this.transport.onReconnect(() => {
+        if (this.connectedPeers.size > 0) {
+          this.synchronizer.broadcastState(this.engine, this.accessPolicy, this.connectedPeers);
+        }
+      });
+    }
   }
 
   _handlePeerLeft(peerId, payload = {}) {
@@ -54,18 +61,46 @@ export class HostGameSession {
     this.synchronizer.notifyLocalOpponentLeft(this.hostPlayerId, { nickname });
   }
 
+  _ensureGuestRegistered(peerId, nick = 'Соперник') {
+    const guestId = 'guest';
+    const prevPeerId = this.connectedPeers.get(guestId);
+    if (prevPeerId && prevPeerId !== peerId) {
+      this._peerToPlayer.delete(prevPeerId);
+    }
+    this.connectedPeers.set(guestId, peerId);
+    this._peerToPlayer.set(peerId, guestId);
+
+    const sanitizedNick = String(nick ?? '').trim().slice(0, 32) || 'Соперник';
+    if (!this.engine.getPlayer(guestId)) {
+      this.engine.registerPlayer(guestId, sanitizedNick, PlayerRole.GUEST);
+    } else {
+      this.engine.getPlayer(guestId).nickname = sanitizedNick;
+    }
+
+    if (this.engine.phase === GamePhase.LOBBY) {
+      this.engine.startPlacement();
+    }
+    return guestId;
+  }
+
   _onRemoteMessage(peerId, msg) {
     if (!msg || !msg.type) return;
-    const playerId = this._peerToPlayer.get(peerId);
+    let playerId = this._peerToPlayer.get(peerId);
 
     switch (msg.type) {
       case MessageType.JOIN_REQUEST:
         this.handleGuestJoin(peerId, msg.payload?.nickname || 'Гость');
         break;
       case MessageType.FLEET_SUBMIT:
+        if (!playerId && msg.senderId === 'guest') {
+          playerId = this._ensureGuestRegistered(peerId, msg.payload?.nickname || 'Гость');
+        }
         if (playerId) this.handleFleetSubmit(playerId, msg.payload?.ships || []);
         break;
       case MessageType.PLAYER_READY:
+        if (!playerId && msg.senderId === 'guest') {
+          playerId = this._ensureGuestRegistered(peerId, msg.payload?.nickname || 'Гость');
+        }
         if (playerId) {
           this.handleReadyToggle(playerId, Boolean(msg.payload?.ready), msg.payload?.ships || null);
         }
@@ -96,24 +131,7 @@ export class HostGameSession {
   }
 
   handleGuestJoin(peerId, nick = 'Соперник') {
-    const guestId = 'guest';
-    const prevPeerId = this.connectedPeers.get(guestId);
-    if (prevPeerId && prevPeerId !== peerId) {
-      this._peerToPlayer.delete(prevPeerId);
-    }
-    this.connectedPeers.set(guestId, peerId);
-    this._peerToPlayer.set(peerId, guestId);
-
-    const sanitizedNick = String(nick ?? '').trim().slice(0, 32) || 'Соперник';
-    if (!this.engine.getPlayer(guestId)) {
-      this.engine.registerPlayer(guestId, sanitizedNick, PlayerRole.GUEST);
-    } else {
-      this.engine.getPlayer(guestId).nickname = sanitizedNick;
-    }
-
-    if (this.engine.phase === GamePhase.LOBBY) {
-      this.engine.startPlacement();
-    }
+    this._ensureGuestRegistered(peerId, nick);
     this.synchronizer.broadcastState(this.engine, this.accessPolicy, this.connectedPeers);
   }
 
@@ -125,11 +143,11 @@ export class HostGameSession {
 
   handleReadyToggle(playerId, ready, ships = null) {
     if (ready && Array.isArray(ships) && ships.length > 0) {
-      if (!this.engine.submitFleet(playerId, ships)) return false;
+      this.engine.submitFleet(playerId, ships);
     }
-    if (!this.engine.setPlayerReady(playerId, ready)) return false;
+    const ok = this.engine.setPlayerReady(playerId, ready);
     this.synchronizer.broadcastState(this.engine, this.accessPolicy, this.connectedPeers);
-    return true;
+    return ok;
   }
 
   async handleShotCommand(playerId, coord) {
