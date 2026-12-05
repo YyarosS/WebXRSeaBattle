@@ -153,22 +153,22 @@ export class AppController {
     });
 
     els.btnAutoPlace?.addEventListener('click', () => {
-      if (this.currentView?.selfReady) return;
+      if (!this._canEditPlacement()) return;
       this._autoPlaceDraft();
     });
     els.btnRotateShip?.addEventListener('click', () => {
-      if (this.currentView?.selfReady) return;
+      if (!this._canEditPlacement()) return;
       this._rotateSelectedShip();
     });
     els.btnClearBoard?.addEventListener('click', () => {
-      if (this.currentView?.selfReady) return;
+      if (!this._canEditPlacement()) return;
       this._draftBoard.clear();
       this._selectedShipId = null;
       this._renderDraftPlacement();
     });
 
     els.btnReady?.addEventListener('click', () => {
-      if (!this._rules.validateFleet(this._draftBoard.ships)) {
+      if (!this.currentView?.opponentJoined || !this._rules.validateFleet(this._draftBoard.ships)) {
         return;
       }
       requestMotionPermissions();
@@ -471,8 +471,12 @@ export class AppController {
     return remaining;
   }
 
+  _canEditPlacement() {
+    return Boolean(this.currentView?.opponentJoined) && !this.currentView?.selfReady;
+  }
+
   _startShipDrag(e, { source, size, orientation, originalShip = null }) {
-    if (this.currentView?.selfReady) return;
+    if (!this._canEditPlacement()) return;
     if (e.button !== undefined && e.button !== 0) return;
     if (this._dragState) {
       this._cancelShipDrag();
@@ -650,7 +654,7 @@ export class AppController {
   }
 
   _handleBoardShipPointerDown(e, x, y) {
-    if (this.currentView?.selfReady) return;
+    if (!this._canEditPlacement()) return;
     if (e.button !== undefined && e.button !== 0) return;
     if (this._dragState) return;
     const cell = this._draftBoard.getCell(new Coordinate(x, y));
@@ -685,6 +689,7 @@ export class AppController {
     }
     this.hudView.renderPlacementHud({
       ready: Boolean(this.currentView?.selfReady),
+      opponentJoined: Boolean(this.currentView?.opponentJoined),
       grid,
       remainingShips,
       selfNickname: this._getNickname(),

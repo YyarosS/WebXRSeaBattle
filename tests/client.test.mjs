@@ -589,6 +589,7 @@ describe('AppController', () => {
 
     try {
       const app = new AppController({ THREE: null, GLTFLoader: null, doc });
+      app.currentView = { phase: GamePhase.PLACEMENT, opponentJoined: true, selfReady: false };
       app._autoPlaceDraft();
       assert.equal(app._draftBoard.ships.length, 10);
 
@@ -665,6 +666,21 @@ describe('AppController', () => {
       app._attachClientCallbacks();
       await app.sessionClient.connect('', 'Host');
 
+      // До подключения соперника расстановка и кнопка «Готово» у хоста заблокированы
+      assert.equal(app.currentView.opponentJoined, false);
+      assert.equal(app.hudView.els.btnAutoPlace.disabled, true);
+      assert.equal(app.hudView.els.btnReady.disabled, true);
+      app.hudView.els.btnAutoPlace.dispatchEvent('click');
+      assert.equal(app._draftBoard.ships.length, 0);
+
+      // Подключается гость -> расстановка разблокируется
+      transport.emitMessage('guest-peer', {
+        type: MessageType.JOIN_REQUEST,
+        payload: { nickname: 'Guest' },
+      });
+      assert.equal(app.currentView.opponentJoined, true);
+      assert.equal(app.hudView.els.btnAutoPlace.disabled, false);
+
       app._autoPlaceDraft();
       assert.equal(app.hudView.els.btnReady.disabled, false);
 
@@ -682,10 +698,6 @@ describe('AppController', () => {
       app.hudView.els.btnReady.dispatchEvent('click');
       assert.equal(app.currentView.selfReady, true);
 
-      transport.emitMessage('guest-peer', {
-        type: MessageType.JOIN_REQUEST,
-        payload: { nickname: 'Guest' },
-      });
       transport.emitMessage('guest-peer', {
         type: MessageType.PLAYER_READY,
         payload: {
