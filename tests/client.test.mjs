@@ -467,6 +467,57 @@ describe('ArTracking', () => {
     controller.adjustScale(0.2);
     assert.ok(controller.getScale() > 1);
   });
+
+  it('restores anchor distance after board leaves and re-enters camera view under SLAM drift', () => {
+    const THREE = makeMockThree();
+    const surface = new EighthWallSurfaceTracker();
+    const root = new THREE.Group();
+    const camera = new THREE.PerspectiveCamera(46, 1, 0.1, 100);
+
+    surface._THREE = THREE;
+    surface._sceneRoot = root;
+    surface.userScale = 1.2;
+
+    // Исходное размещение: камера в (0, 1.15, 0), поле на расстоянии 1.5
+    camera.position.set(0, 1.15, 0);
+    root.position.set(0, 0, -0.96);
+    root.scale.setScalar(surface._baseScale * surface.userScale);
+    const initialDist = Math.hypot(
+      root.position.x - camera.position.x,
+      root.position.y - camera.position.y,
+      root.position.z - camera.position.z,
+    );
+    surface._anchorDist = initialDist;
+    surface._prevTrackingNormal = true;
+
+    let visible = true;
+    let centered = true;
+    surface._evaluateRootVisibility = () => ({ anyVisible: visible, centerCentered: centered });
+
+    // Стабильный кадр в центре — дистанция сохраняется
+    surface._stabilizeRootDistance(camera, true);
+    assert.ok(Math.abs(surface._anchorDist - initialDist) < 1e-6);
+
+    // Камеру отвели в сторону: поле полностью вне кадра, SLAM уводит позицию камеры далеко назад
+    visible = false;
+    centered = false;
+    camera.position.set(0, 2.4, 2.2);
+    surface._stabilizeRootDistance(camera, true);
+    assert.equal(surface._wasOutOfView, true);
+    assert.ok(Math.abs(surface._anchorDist - initialDist) < 1e-6);
+
+    // Камеру вернули обратно на поле — дистанция должна восстановиться к initialDist, scale неизменен
+    visible = true;
+    centered = true;
+    surface._stabilizeRootDistance(camera, true);
+    const restoredDist = Math.hypot(
+      root.position.x - camera.position.x,
+      root.position.y - camera.position.y,
+      root.position.z - camera.position.z,
+    );
+    assert.ok(Math.abs(restoredDist - initialDist) < 1e-4);
+    assert.ok(Math.abs(root.scale.x - surface._baseScale * surface.userScale) < 1e-6);
+  });
 });
 
 describe('HudView', () => {
