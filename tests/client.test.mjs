@@ -169,6 +169,7 @@ function makeMockThree() {
     clone() {
       const c = new Object3D();
       c.isMesh = this.isMesh;
+      c.geometry = this.geometry;
       c.material = this.material;
       c.children = this.children.map((ch) => ch.clone());
       return c;
@@ -413,6 +414,74 @@ describe('BattleSceneRenderer', () => {
       renderer.dispose();
       assert.equal(renderer._projectiles.length, 0);
       assert.equal(renderer._lastView, null);
+    } finally {
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancel;
+    }
+  });
+
+  it('applies loaded water shader surface to both boards and animates UV offsets and wave vertices', async () => {
+    const THREE = makeMockThree();
+    THREE.RepeatWrapping = 1000;
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancel = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = () => 43;
+    globalThis.cancelAnimationFrame = () => {};
+
+    const makeTex = () => ({
+      wrapS: 0,
+      wrapT: 0,
+      needsUpdate: false,
+      repeat: { x: 1, y: 1, set(x, y) { this.x = x; this.y = y; } },
+      offset: { x: 0, y: 0, set(x, y) { this.x = x; this.y = y; } },
+      clone() { return makeTex(); },
+    });
+
+    class MockWaterLoader {
+      load(url, onLoad) {
+        if (url.includes('water_surface.glb')) {
+          const scene = new THREE.Group();
+          const geom = {
+            attributes: { position: { array: new Float32Array([0, 0, 0, 1, 0, 1]), needsUpdate: false } },
+            clone() {
+              return {
+                attributes: { position: { array: Float32Array.from(this.attributes.position.array), needsUpdate: false } },
+                clone: this.clone,
+              };
+            },
+          };
+          const mat = new THREE.MeshStandardMaterial({
+            map: makeTex(),
+            normalMap: makeTex(),
+            roughnessMap: makeTex(),
+            normalScale: { x: 1, y: 1, set(x, y) { this.x = x; this.y = y; } },
+          });
+          scene.add(new THREE.Mesh(geom, mat));
+          onLoad({ scene });
+          return;
+        }
+        onLoad({ scene: new THREE.Group() });
+      }
+    }
+
+    try {
+      const renderer = new BattleSceneRenderer(THREE, MockWaterLoader);
+      const container = makeMockElement('div');
+      await renderer.init(container);
+      await renderer.modelLoader.preloadModels();
+
+      assert.equal(renderer._waterSurfaces.length, 2);
+      const primary = renderer._waterSurfaces[0].primary;
+      assert.equal(primary.materials.length, 1);
+      assert.equal(primary.materials[0].normalMap.wrapS, THREE.RepeatWrapping);
+
+      renderer._tickAnimations(1.5);
+      assert.notEqual(primary.materials[0].normalMap.offset.x, 0);
+      assert.equal(primary.waveMeshes[0].posAttr.needsUpdate, true);
+
+      renderer.dispose();
+      assert.equal(renderer._waterSurfaces.length, 0);
+      assert.equal(renderer._waterMounts.length, 0);
     } finally {
       globalThis.requestAnimationFrame = prevRaf;
       globalThis.cancelAnimationFrame = prevCancel;
