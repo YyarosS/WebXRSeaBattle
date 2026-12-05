@@ -19,32 +19,58 @@ export class TrackingBoard {
   }
 
   applyShotResult(result) {
-    if (!result || result.outcome === ShotOutcome.INVALID) return;
+    if (!result || result.outcome === ShotOutcome.INVALID) return false;
     const c = Coordinate.from(result.coord);
-    if (!c.isValid(this.size)) return;
+    if (!c.isValid(this.size)) return false;
+
+    const currentState = this.grid[c.y][c.x].state;
 
     if (result.outcome === ShotOutcome.MISS) {
+      if (currentState !== CellState.EMPTY) return false;
       this.grid[c.y][c.x].setState(CellState.MISS);
-    } else if (result.outcome === ShotOutcome.HIT) {
+      return true;
+    }
+
+    if (result.outcome === ShotOutcome.HIT) {
+      if (currentState === CellState.HIT || currentState === CellState.SUNK) return false;
       this.grid[c.y][c.x].setState(CellState.HIT);
-    } else if (result.outcome === ShotOutcome.SUNK) {
-      const sunkCells = Array.isArray(result.sunkShipCells) && result.sunkShipCells.length > 0
-        ? result.sunkShipCells.map(Coordinate.from).filter((p) => p.isValid(this.size))
-        : [c];
+      return true;
+    }
+
+    if (result.outcome === ShotOutcome.SUNK) {
+      const seen = new Set();
+      const sunkCells = [];
+      if (Array.isArray(result.sunkShipCells)) {
+        for (const raw of result.sunkShipCells) {
+          const p = Coordinate.from(raw);
+          const key = p.toKey();
+          if (p.isValid(this.size) && !seen.has(key)) {
+            seen.add(key);
+            sunkCells.push(p);
+          }
+        }
+      }
+      if (sunkCells.length === 0) {
+        sunkCells.push(c);
+      }
+
       const alreadySunk = sunkCells.every((p) => this.grid[p.y][p.x].state === CellState.SUNK);
       for (const p of sunkCells) {
         this.grid[p.y][p.x].setState(CellState.SUNK);
       }
       this.grid[c.y][c.x].setState(CellState.SUNK);
       this.markHalo(result.haloCells);
-      if (!alreadySunk) {
-        this.sunkShipsCount += 1;
-        const len = sunkCells.length;
-        if (this.remainingOpponentShips.has(len)) {
-          this.remainingOpponentShips.set(len, Math.max(0, this.remainingOpponentShips.get(len) - 1));
-        }
+      if (alreadySunk) return false;
+
+      this.sunkShipsCount += 1;
+      const len = sunkCells.length;
+      if (this.remainingOpponentShips.has(len)) {
+        this.remainingOpponentShips.set(len, Math.max(0, this.remainingOpponentShips.get(len) - 1));
       }
+      return true;
     }
+
+    return false;
   }
 
   markHalo(cells) {

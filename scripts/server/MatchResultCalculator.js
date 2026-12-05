@@ -5,13 +5,19 @@ function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
+function toValidDate(date) {
+  if (date === null || date === undefined) return new Date();
+  const d = date instanceof Date ? date : new Date(date);
+  return Number.isFinite(d.getTime()) ? d : new Date();
+}
+
 function formatDateIso(date) {
-  const d = date instanceof Date ? date : new Date();
+  const d = toValidDate(date);
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
 function formatTimeHms(date) {
-  const d = date instanceof Date ? date : new Date();
+  const d = toValidDate(date);
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
 

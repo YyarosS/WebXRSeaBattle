@@ -13,7 +13,7 @@ export class PlayerStateView {
     selfPlayerId = '',
     opponentJoined = false,
     lastShotResult = null,
-  }) {
+  } = {}) {
     this.phase = phase;
     this.currentTurnPlayerId = currentTurnPlayerId;
     this.selfReady = Boolean(selfReady);

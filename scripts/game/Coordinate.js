@@ -1,7 +1,13 @@
+function toStrictNumber(val) {
+  if (typeof val === 'number') return val;
+  if (typeof val === 'string' && val.trim() !== '') return Number(val);
+  return NaN;
+}
+
 export class Coordinate {
   constructor(x, y) {
-    this.x = x === null || x === '' || typeof x === 'boolean' ? NaN : Number(x);
-    this.y = y === null || y === '' || typeof y === 'boolean' ? NaN : Number(y);
+    this.x = toStrictNumber(x);
+    this.y = toStrictNumber(y);
   }
 
   static from(raw) {

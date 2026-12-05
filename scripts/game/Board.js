@@ -18,7 +18,7 @@ export class Board {
   }
 
   canPlaceShip(size, origin, dir = Orientation.HORIZONTAL) {
-    if (!Number.isInteger(size) || size <= 0) return false;
+    if (!Number.isInteger(size) || size <= 0 || size > this.size) return false;
     if (dir !== Orientation.HORIZONTAL && dir !== Orientation.VERTICAL) return false;
     const probe = new Ship('__probe__', size, origin, dir);
     const cells = probe.getOccupiedCells();
@@ -29,7 +29,7 @@ export class Board {
   }
 
   placeShip(ship, origin, dir) {
-    if (!ship || ship.id === null || ship.id === undefined || ship.id === '') return false;
+    if (!ship || typeof ship.id !== 'string' || ship.id.trim().length === 0) return false;
     if (this.ships.some((s) => s.id === ship.id)) return false;
     const targetOrigin = origin ? Coordinate.from(origin) : ship.origin;
     const targetDir = dir || ship.orientation;
@@ -37,6 +37,7 @@ export class Board {
 
     ship.origin = targetOrigin;
     ship.orientation = targetDir;
+    ship.hits.clear();
     for (const c of ship.getOccupiedCells()) {
       this.getCell(c).assignShip(ship.id);
     }

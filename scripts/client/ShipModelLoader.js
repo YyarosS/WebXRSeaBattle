@@ -195,7 +195,10 @@ export class ShipModelLoader {
 
     if (sunk) {
       wrapper.rotation.z = 0.24;
-      wrapper.position.y -= cellSize * 0.16;
+      const sinkOffset = cellSize * 0.16;
+      wrapper.children.forEach((child) => {
+        child.position.y -= sinkOffset;
+      });
     }
 
     return wrapper;

@@ -245,28 +245,42 @@ export class HudView {
   }
 
   _renderPlacementGrid(container, grid, onCellPointerDown, selectedShipCoords = null) {
-    container.innerHTML = '';
+    this._onPlacementCellPointerDown = onCellPointerDown || null;
     const selectedSet = new Set(
       (selectedShipCoords || []).map((c) => `${c.x},${c.y}`),
     );
+    const totalCells = grid.reduce((acc, row) => acc + row.length, 0);
+    const reuseExisting = container.children.length === totalCells && totalCells > 0;
+
+    if (!reuseExisting) {
+      container.innerHTML = '';
+    }
+
+    let idx = 0;
     for (let y = 0; y < grid.length; y += 1) {
       for (let x = 0; x < grid[y].length; x += 1) {
         const state = grid[y][x];
-        const cell = this.doc.createElement('button');
-        cell.type = 'button';
-        cell.className = 'grid-cell';
+        let cell;
+        if (reuseExisting) {
+          cell = container.children[idx];
+        } else {
+          cell = this.doc.createElement('button');
+          cell.type = 'button';
+          cell.className = 'grid-cell';
+          cell.dataset.x = String(x);
+          cell.dataset.y = String(y);
+          cell.setAttribute('aria-label', `Клетка ${x + 1}, ${y + 1}`);
+          cell.addEventListener('pointerdown', (e) => {
+            if (cell.dataset.state === CellState.SHIP.toLowerCase() && this._onPlacementCellPointerDown) {
+              this._onPlacementCellPointerDown(e, x, y);
+            }
+          });
+          container.appendChild(cell);
+        }
         cell.dataset.state = state.toLowerCase();
-        cell.dataset.x = String(x);
-        cell.dataset.y = String(y);
-        cell.setAttribute('aria-label', `Клетка ${x + 1}, ${y + 1}`);
-        if (selectedSet.has(`${x},${y}`)) {
-          cell.classList.add('grid-cell--selected');
-        }
-        if (onCellPointerDown && state === CellState.SHIP) {
-          cell.classList.add('grid-cell--draggable');
-          cell.addEventListener('pointerdown', (e) => onCellPointerDown(e, x, y));
-        }
-        container.appendChild(cell);
+        cell.classList.toggle('grid-cell--selected', selectedSet.has(`${x},${y}`));
+        cell.classList.toggle('grid-cell--draggable', Boolean(onCellPointerDown && state === CellState.SHIP));
+        idx += 1;
       }
     }
   }
@@ -380,6 +394,10 @@ export class HudView {
       <p>Точность: <strong>${escapeHtml(stats.accuracyPercent ?? 0)}%</strong></p>
     `;
     }
+    if (this.els.btnRematch) {
+      this.els.btnRematch.disabled = false;
+      this.els.btnRematch.textContent = 'Реванш';
+    }
     this.els.summaryModal.classList.remove('hidden');
   }
 
@@ -420,19 +438,12 @@ export class HudView {
     if (this.els.btnResetSurface) {
       this.els.btnResetSurface.classList.toggle('hidden', mode !== ArMode.SURFACE_AR);
     }
-    if (typeof window === 'undefined' || typeof window.alert !== 'function') return;
 
-    if (mode === ArMode.SURFACE_AR && ok) {
-      const key = 'surface-fixed';
-      if (this._lastArAlertKey !== key) {
-        this._lastArAlertKey = key;
-        window.alert('Стол зафиксирован. AR-режим активен.');
-      }
-    } else if (mode !== ArMode.SURFACE_AR && errorMsg) {
+    if (mode !== ArMode.SURFACE_AR && errorMsg) {
       const key = `error:${errorMsg}`;
       if (this._lastArAlertKey !== key) {
         this._lastArAlertKey = key;
-        window.alert(`Ошибка AR-режима: ${errorMsg}`);
+        this.showNotice('AR-режим недоступен', `Переключено в Псевдо-AR: ${errorMsg}`);
       }
     }
   }
