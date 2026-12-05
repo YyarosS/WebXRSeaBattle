@@ -18,15 +18,19 @@ export class Board {
   }
 
   canPlaceShip(size, origin, dir = Orientation.HORIZONTAL) {
+    if (!Number.isInteger(size) || size <= 0) return false;
+    if (dir !== Orientation.HORIZONTAL && dir !== Orientation.VERTICAL) return false;
     const probe = new Ship('__probe__', size, origin, dir);
     const cells = probe.getOccupiedCells();
-    if (!cells.every((c) => c.isValid(this.size))) return false;
+    if (cells.length !== size || !cells.every((c) => c.isValid(this.size))) return false;
 
     const toCheck = [...cells, ...probe.getHaloCells(this.size)];
     return toCheck.every((c) => !this.getCell(c).hasShip());
   }
 
   placeShip(ship, origin, dir) {
+    if (!ship || ship.id === null || ship.id === undefined || ship.id === '') return false;
+    if (this.ships.some((s) => s.id === ship.id)) return false;
     const targetOrigin = origin ? Coordinate.from(origin) : ship.origin;
     const targetDir = dir || ship.orientation;
     if (!this.canPlaceShip(ship.size, targetOrigin, targetDir)) return false;
@@ -64,6 +68,9 @@ export class Board {
     }
 
     const ship = this.ships.find((s) => s.id === cell.shipId);
+    if (!ship) {
+      return new ShotResult({ coord: c, outcome: ShotOutcome.INVALID });
+    }
     ship.registerHit(c);
 
     if (ship.isSunk()) {

@@ -17,8 +17,11 @@ function formatTimeHms(date) {
 
 export class MatchResultCalculator {
   formatDuration(start, end) {
-    if (!start || !end) return 0;
-    return Math.max(0, Math.round((end.getTime() - start.getTime()) / 1000));
+    if (start === null || start === undefined || end === null || end === undefined) return 0;
+    const startMs = start instanceof Date ? start.getTime() : new Date(start).getTime();
+    const endMs = end instanceof Date ? end.getTime() : new Date(end).getTime();
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return 0;
+    return Math.max(0, Math.round((endMs - startMs) / 1000));
   }
 
   _resolveOutcome(winnerId, playerId) {

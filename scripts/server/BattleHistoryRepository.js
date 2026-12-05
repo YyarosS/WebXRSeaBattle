@@ -25,7 +25,9 @@ export class LocalFileHistoryRepository extends IBattleHistoryRepository {
         const raw = localStorage.getItem(this.cacheKey);
         if (!raw) return [];
         const parsed = JSON.parse(raw);
-        return Array.isArray(parsed) ? parsed.map((r) => new BattleHistoryRecord(r)) : [];
+        return Array.isArray(parsed)
+          ? parsed.filter((r) => r && typeof r === 'object').map((r) => new BattleHistoryRecord(r))
+          : [];
       }
     } catch { /* ignore storage errors */ }
     return [...this._memoryFallback];
@@ -85,7 +87,7 @@ export class LocalFileHistoryRepository extends IBattleHistoryRepository {
   async importJsonFile(file) {
     const text = typeof file === 'string' ? file : await file.text();
     const parsed = JSON.parse(text);
-    if (!Array.isArray(parsed)) {
+    if (!Array.isArray(parsed) || !parsed.every((r) => r && typeof r === 'object' && !Array.isArray(r))) {
       throw new Error('Некорректный формат файла истории боёв');
     }
     const records = parsed.map((r) => new BattleHistoryRecord(r));

@@ -16,7 +16,7 @@ export class SessionCode {
   }
 
   equals(other) {
-    return Boolean(other) && this.value === (other instanceof SessionCode ? other.value : String(other).toUpperCase());
+    return Boolean(other) && this.value === (other instanceof SessionCode ? other.value : String(other).trim().toUpperCase());
   }
 }
 

@@ -42,9 +42,14 @@ export class HostGameSession {
   _handlePeerLeft(peerId, payload = {}) {
     const playerId = this._peerToPlayer.get(peerId);
     if (!playerId) return;
+    if (this.connectedPeers.get(playerId) !== peerId) {
+      this._peerToPlayer.delete(peerId);
+      return;
+    }
     const nickname = this.engine.getPlayer(playerId)?.nickname || payload?.nickname || '';
     this._peerToPlayer.delete(peerId);
     this.connectedPeers.delete(playerId);
+    this._rematchVotes.delete(playerId);
     this.engine.players.delete(playerId);
     this.synchronizer.notifyLocalOpponentLeft(this.hostPlayerId, { nickname });
   }
@@ -90,13 +95,18 @@ export class HostGameSession {
 
   handleGuestJoin(peerId, nick = 'Соперник') {
     const guestId = 'guest';
+    const prevPeerId = this.connectedPeers.get(guestId);
+    if (prevPeerId && prevPeerId !== peerId) {
+      this._peerToPlayer.delete(prevPeerId);
+    }
     this.connectedPeers.set(guestId, peerId);
     this._peerToPlayer.set(peerId, guestId);
 
+    const sanitizedNick = String(nick ?? '').trim().slice(0, 32) || 'Соперник';
     if (!this.engine.getPlayer(guestId)) {
-      this.engine.registerPlayer(guestId, nick, PlayerRole.GUEST);
+      this.engine.registerPlayer(guestId, sanitizedNick, PlayerRole.GUEST);
     } else {
-      this.engine.getPlayer(guestId).nickname = nick;
+      this.engine.getPlayer(guestId).nickname = sanitizedNick;
     }
 
     if (this.engine.phase === GamePhase.LOBBY) {
@@ -130,8 +140,12 @@ export class HostGameSession {
   }
 
   async _finalizeMatch() {
-    const hostRecord = this.resultCalculator.buildHistoryRecord(this.engine, this.hostPlayerId);
-    await this.historyRepo.appendRecord(hostRecord);
+    try {
+      const hostRecord = this.resultCalculator.buildHistoryRecord(this.engine, this.hostPlayerId);
+      await this.historyRepo.appendRecord(hostRecord);
+    } catch {
+      // Ошибка записи истории не должна блокировать отправку итогов матча игрокам
+    }
 
     for (const playerId of this.engine.players.keys()) {
       const summary = this.resultCalculator.buildSummary(this.engine, playerId);
@@ -142,6 +156,8 @@ export class HostGameSession {
   }
 
   handleRematchRequest(playerId) {
+    if (this.engine.phase !== GamePhase.FINISHED) return;
+    if (!this.engine.players.has(playerId) || this.engine.players.size < 2) return;
     this._rematchVotes.add(playerId);
     if (this._rematchVotes.size >= this.engine.players.size) {
       this._rematchVotes.clear();
@@ -164,5 +180,6 @@ export class HostGameSession {
     this.transport.close();
     this.connectedPeers.clear();
     this._peerToPlayer.clear();
+    this._rematchVotes.clear();
   }
 }

@@ -11,6 +11,13 @@ export class Ship {
   }
 
   getOccupiedCells() {
+    if (
+      !Number.isInteger(this.size) ||
+      this.size <= 0 ||
+      (this.orientation !== Orientation.HORIZONTAL && this.orientation !== Orientation.VERTICAL)
+    ) {
+      return [];
+    }
     const cells = [];
     for (let i = 0; i < this.size; i += 1) {
       const x = this.orientation === Orientation.HORIZONTAL ? this.origin.x + i : this.origin.x;
@@ -56,10 +63,11 @@ export class Ship {
   }
 
   isSunk() {
-    return this.hits.size >= this.size;
+    return Number.isInteger(this.size) && this.size > 0 && this.hits.size >= this.size;
   }
 
   getRemainingHealth() {
+    if (!Number.isInteger(this.size) || this.size <= 0) return 0;
     return Math.max(0, this.size - this.hits.size);
   }
 
@@ -74,9 +82,15 @@ export class Ship {
   }
 
   static fromJSON(raw) {
+    if (!raw || typeof raw !== 'object') {
+      throw new TypeError('Некорректные данные корабля');
+    }
     const ship = new Ship(raw.id, raw.size, raw.origin, raw.orientation);
     if (Array.isArray(raw.hits)) {
-      raw.hits.forEach((k) => ship.hits.add(k));
+      const validKeys = new Set(ship.getOccupiedCells().map((c) => c.toKey()));
+      raw.hits.forEach((k) => {
+        if (validKeys.has(k)) ship.hits.add(k);
+      });
     }
     return ship;
   }

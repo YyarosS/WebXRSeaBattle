@@ -6,7 +6,9 @@ export class MatchStats {
   }
 
   recordShot(outcome) {
-    if (outcome === ShotOutcome.INVALID) return;
+    if (outcome !== ShotOutcome.HIT && outcome !== ShotOutcome.SUNK && outcome !== ShotOutcome.MISS) {
+      return;
+    }
     this.totalShots += 1;
     if (outcome === ShotOutcome.HIT || outcome === ShotOutcome.SUNK) {
       this.hits += 1;

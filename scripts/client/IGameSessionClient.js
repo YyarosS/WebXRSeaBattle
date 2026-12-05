@@ -90,8 +90,10 @@ export class PeerSessionClient extends IGameSessionClient {
     this._finishListeners = [];
     this._opponentLeftListeners = [];
     this._lastStateVersion = 0;
+    this._lastFinishedVersion = -1;
     this._localDisconnect = false;
     this._opponentLeftNotified = false;
+    this._joinRetryTimer = null;
 
     this.transport.onMessage((_peerId, msg) => this._handleMessage(msg));
     this.transport.onDisconnect(() => {
@@ -107,8 +109,13 @@ export class PeerSessionClient extends IGameSessionClient {
     this.hostPeerId = sessionCode.toPeerId();
     this._nickname = nick || '';
     this._lastStateVersion = 0;
+    this._lastFinishedVersion = -1;
     this._localDisconnect = false;
     this._opponentLeftNotified = false;
+    if (this._joinRetryTimer) {
+      clearInterval(this._joinRetryTimer);
+      this._joinRetryTimer = null;
+    }
 
     await this.transport.connect(this.hostPeerId);
     this._send(MessageType.JOIN_REQUEST, { nickname: nick });
@@ -141,23 +148,36 @@ export class PeerSessionClient extends IGameSessionClient {
     if (!msg || !msg.type) return;
     if (msg.type === MessageType.STATE_SNAPSHOT && msg.payload?.view) {
       const view = msg.payload.view;
-      if (view.stateVersion >= this._lastStateVersion) {
+      if (view.stateVersion > this._lastStateVersion) {
         this._lastStateVersion = view.stateVersion;
+        if (this._joinRetryTimer) {
+          clearInterval(this._joinRetryTimer);
+          this._joinRetryTimer = null;
+        }
         this._stateListeners.forEach((cb) => cb(view));
       }
     } else if (msg.type === MessageType.MATCH_FINISHED && msg.payload?.summary) {
+      const msgVersion = msg.stateVersion ?? this._lastStateVersion;
+      if (msgVersion === this._lastFinishedVersion) return;
+      this._lastFinishedVersion = msgVersion;
       const summary = msg.payload.summary;
       if (this.historyRepo) {
-        const today = new Date().toISOString().slice(0, 10);
-        await this.historyRepo.appendRecord(new BattleHistoryRecord({
-          opponentNickname: summary.opponentNickname,
-          result: summary.outcome,
-          battleDate: today,
-          startedAt: summary.startedAt,
-          finishedAt: summary.finishedAt,
-          totalShots: summary.localStats?.totalShots || 0,
-          accuracyPercent: summary.localStats?.accuracyPercent || 0,
-        }));
+        try {
+          const now = new Date();
+          const pad2 = (n) => String(n).padStart(2, '0');
+          const today = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+          await this.historyRepo.appendRecord(new BattleHistoryRecord({
+            opponentNickname: summary.opponentNickname,
+            result: summary.outcome,
+            battleDate: today,
+            startedAt: summary.startedAt,
+            finishedAt: summary.finishedAt,
+            totalShots: summary.localStats?.totalShots || 0,
+            accuracyPercent: summary.localStats?.accuracyPercent || 0,
+          }));
+        } catch {
+          // Ошибка сохранения истории не должна блокировать показ итогов матча
+        }
       }
       this._finishListeners.forEach((cb) => cb(summary));
     } else if (msg.type === MessageType.PLAYER_LEFT) {
@@ -172,7 +192,8 @@ export class PeerSessionClient extends IGameSessionClient {
   }
 
   submitFleet(ships) {
-    const serialized = ships.map((s) => (typeof s.toJSON === 'function' ? s.toJSON() : s));
+    if (!Array.isArray(ships)) return;
+    const serialized = ships.map((s) => (typeof s?.toJSON === 'function' ? s.toJSON() : s));
     this._send(MessageType.FLEET_SUBMIT, { ships: serialized });
   }
 
@@ -181,6 +202,7 @@ export class PeerSessionClient extends IGameSessionClient {
   }
 
   fireShot(coord) {
+    if (!coord) return;
     this._send(MessageType.SHOT_COMMAND, { coord: { x: coord.x, y: coord.y } });
   }
 

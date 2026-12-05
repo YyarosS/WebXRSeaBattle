@@ -2,7 +2,9 @@ export const MIN_AR_SCALE = 0.4;
 export const MAX_AR_SCALE = 2.4;
 
 export function scaleToDisplayPercent(scale) {
-  const clamped = Math.max(MIN_AR_SCALE, Math.min(MAX_AR_SCALE, scale));
+  const num = Number(scale);
+  const safe = Number.isFinite(num) ? num : 1;
+  const clamped = Math.max(MIN_AR_SCALE, Math.min(MAX_AR_SCALE, safe));
   return Math.round(((clamped - MIN_AR_SCALE) / (MAX_AR_SCALE - MIN_AR_SCALE)) * 100);
 }
 
@@ -370,7 +372,9 @@ export class EighthWallSurfaceTracker extends IArTrackingStrategy {
   }
 
   setScale(factor) {
-    this.userScale = Math.max(MIN_AR_SCALE, Math.min(MAX_AR_SCALE, factor));
+    const num = Number(factor);
+    const safe = Number.isFinite(num) ? num : this.userScale;
+    this.userScale = Math.max(MIN_AR_SCALE, Math.min(MAX_AR_SCALE, safe));
     if (this._sceneRoot) {
       this._sceneRoot.scale.setScalar(this._baseScale * this.userScale);
     }
@@ -452,16 +456,21 @@ export class PseudoArCameraTracker extends IArTrackingStrategy {
   }
 
   handleGesture(dx = 0, dy = 0, pinch = 0) {
-    this.boardYaw += dx * 0.006;
-    this.boardPitch = Math.max(-0.35, Math.min(1.15, this.boardPitch + dy * 0.006));
-    if (pinch) {
-      this.boardScale = Math.max(MIN_AR_SCALE, Math.min(MAX_AR_SCALE, this.boardScale + pinch * 0.003));
+    const sdx = Number.isFinite(dx) ? dx : 0;
+    const sdy = Number.isFinite(dy) ? dy : 0;
+    const sp = Number.isFinite(pinch) ? pinch : 0;
+    this.boardYaw += sdx * 0.006;
+    this.boardPitch = Math.max(-0.35, Math.min(1.15, this.boardPitch + sdy * 0.006));
+    if (sp) {
+      this.boardScale = Math.max(MIN_AR_SCALE, Math.min(MAX_AR_SCALE, this.boardScale + sp * 0.003));
     }
     this._applyTransform();
   }
 
   setScale(factor) {
-    this.boardScale = Math.max(MIN_AR_SCALE, Math.min(MAX_AR_SCALE, factor));
+    const num = Number(factor);
+    const safe = Number.isFinite(num) ? num : this.boardScale;
+    this.boardScale = Math.max(MIN_AR_SCALE, Math.min(MAX_AR_SCALE, safe));
     this._applyTransform();
     return this.boardScale;
   }
@@ -514,8 +523,16 @@ export class ArModeController {
 
   onTrackingChange(cb) {
     this._listeners.push(cb);
-    this.surfaceTracker.onTrackingChange((ok) => cb(this.currentMode, ok, this.lastError));
-    this.pseudoTracker.onTrackingChange((ok) => cb(this.currentMode, ok, this.lastError));
+    this.surfaceTracker.onTrackingChange((ok) => {
+      if (this.activeStrategy === this.surfaceTracker) {
+        cb(this.currentMode, ok, this.lastError);
+      }
+    });
+    this.pseudoTracker.onTrackingChange((ok) => {
+      if (this.activeStrategy === this.pseudoTracker) {
+        cb(this.currentMode, ok, this.lastError);
+      }
+    });
   }
 
   async initAuto(video, root, ctx = {}) {
@@ -575,7 +592,9 @@ export class ArModeController {
   }
 
   setScale(factor) {
-    const clamped = Math.max(MIN_AR_SCALE, Math.min(MAX_AR_SCALE, factor));
+    const num = Number(factor);
+    const safe = Number.isFinite(num) ? num : this.getScale();
+    const clamped = Math.max(MIN_AR_SCALE, Math.min(MAX_AR_SCALE, safe));
     this.surfaceTracker.userScale = clamped;
     this.pseudoTracker.boardScale = clamped;
     if (this.activeStrategy && typeof this.activeStrategy.setScale === 'function') {

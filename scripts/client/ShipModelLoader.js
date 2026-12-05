@@ -82,9 +82,9 @@ export class ShipModelLoader {
           const clonedMats = mats.map((m) => {
             const c = m.clone();
             if (sunk) {
-              c.color = c.color.clone().multiplyScalar(0.45);
+              if (c.color) c.color = c.color.clone().multiplyScalar(0.45);
               if (c.emissive) c.emissive.setHex(0x3a0f08);
-            } else if (isEnemy) {
+            } else if (isEnemy && c.color) {
               c.color = c.color.clone().lerp(new THREE.Color(0xc85a5a), 0.25);
             }
             return c;

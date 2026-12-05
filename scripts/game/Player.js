@@ -4,22 +4,27 @@ import { TrackingBoard } from './TrackingBoard.js';
 import { MatchStats } from './MatchStats.js';
 
 export class Player {
-  constructor(id, nickname, role = PlayerRole.HOST, boardSize = 10) {
+  constructor(id, nickname, role = PlayerRole.HOST, boardSize = 10, fleetComposition = undefined) {
     this.id = id;
-    this.nickname = (nickname || 'Игрок').trim().slice(0, 32);
+    const trimmed = String(nickname ?? '').trim().slice(0, 32);
+    this.nickname = trimmed || 'Игрок';
     this.role = role;
     this.isReady = false;
     this.ownBoard = new Board(boardSize);
-    this.trackingBoard = new TrackingBoard(boardSize);
+    this.trackingBoard = new TrackingBoard(boardSize, fleetComposition);
     this.stats = new MatchStats();
   }
 
   placeShip(ship, origin, dir) {
-    return this.ownBoard.placeShip(ship, origin, dir);
+    const ok = this.ownBoard.placeShip(ship, origin, dir);
+    if (ok) this.isReady = false;
+    return ok;
   }
 
   removeShip(shipId) {
-    return this.ownBoard.removeShip(shipId);
+    const ok = this.ownBoard.removeShip(shipId);
+    if (ok) this.isReady = false;
+    return ok;
   }
 
   autoPlaceFleet(rules) {

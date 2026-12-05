@@ -21,7 +21,8 @@ export class Cell {
   }
 
   assignShip(shipId) {
-    this.shipId = shipId;
-    this.state = shipId ? CellState.SHIP : CellState.EMPTY;
+    const hasId = shipId !== null && shipId !== undefined && shipId !== '';
+    this.shipId = hasId ? shipId : null;
+    this.state = hasId ? CellState.SHIP : CellState.EMPTY;
   }
 }
