@@ -285,7 +285,7 @@ export class AppController {
         joined: Boolean(this.currentView?.opponentJoined),
         ready: Boolean(this.currentView?.opponentReady),
         nickname: this.currentView?.opponentNickname || '',
-      });
+      }, this._getNickname());
       this._draftBoard.clear();
       this.hudView.setScreen('placement');
       this._renderDraftPlacement();
@@ -546,6 +546,7 @@ export class AppController {
       grid,
       remainingShips,
       orientation: this._placementOrientation,
+      selfNickname: this._getNickname(),
       onDockPointerDown: (e, size) =>
         this._startShipDrag(e, {
           source: 'dock',
@@ -629,7 +630,7 @@ export class AppController {
       joined: view.opponentJoined,
       ready: view.opponentReady,
       nickname: view.opponentNickname,
-    });
+    }, this._getNickname());
 
     if (view.phase === GamePhase.PLACEMENT) {
       this.hudView.setScreen('placement');

@@ -255,7 +255,10 @@ body {
   gap: 18px;
 }
 
-.placement-opponent {
+.placement-players {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
   width: 100%;
 }
 
@@ -267,7 +270,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
@@ -294,41 +297,54 @@ body {
 
 .placement-body {
   display: grid;
-  grid-template-columns: 1fr 220px;
-  gap: 20px;
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr) 232px;
+  grid-template-rows: auto auto;
+  column-gap: 20px;
+  row-gap: 10px;
+  align-items: stretch;
+}
+
+.placement-body .placement-hint {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.placement-body .board-grid {
+  grid-column: 1;
+  grid-row: 2;
+  width: 100%;
+}
+
+.placement-body .ship-dock-panel {
+  grid-column: 2;
+  grid-row: 2;
+  height: 100%;
 }
 
 /* Док экземпляров кораблей для перетаскивания */
 .ship-dock-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
   padding: 14px;
   border-radius: var(--radius-md);
   background-color: #2c2147;
   border: 1px solid #4a7888;
 }
 
-.ship-dock-panel__title {
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: #c2e3dc;
-  text-align: center;
-}
-
 .ship-dock {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  align-items: center;
+  align-items: flex-start;
+  align-content: flex-start;
   justify-content: flex-start;
+  flex: 1;
   min-height: 120px;
 }
 
 .ship-dock__empty {
   width: 100%;
-  margin: 16px 0;
+  margin: auto 0;
   text-align: center;
   font-size: 0.85rem;
   color: var(--color-accent);
@@ -422,9 +438,36 @@ body {
     padding: 18px;
   }
 
+  .placement-players {
+    gap: 6px;
+  }
+
+  .placement-header {
+    justify-content: center;
+  }
+
   .placement-body {
     grid-template-columns: 1fr;
-    gap: 14px;
+    grid-template-rows: auto auto auto;
+    gap: 12px;
+  }
+
+  .placement-body .placement-hint {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .placement-body .board-grid {
+    grid-column: 1;
+    grid-row: 2;
+    width: min(100%, 340px);
+    margin: 0 auto;
+  }
+
+  .placement-body .ship-dock-panel {
+    grid-column: 1;
+    grid-row: 3;
+    height: auto;
   }
 
   .join-panel__row {

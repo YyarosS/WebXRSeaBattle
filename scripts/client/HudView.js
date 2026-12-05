@@ -38,6 +38,8 @@ export class HudView {
       btnRotateShip: doc.getElementById('btn-rotate-ship'),
       btnClearBoard: doc.getElementById('btn-clear-board'),
       placementHint: doc.getElementById('placement-hint'),
+      placementSelfCard: doc.getElementById('placement-self-card'),
+      placementSelfName: doc.getElementById('placement-self-name'),
       opponentCard: doc.getElementById('opponent-card'),
       opponentStatus: doc.getElementById('opponent-status'),
       btnReady: doc.getElementById('btn-ready'),
@@ -83,9 +85,12 @@ export class HudView {
     this.els.joinError.classList.toggle('hidden', !message);
   }
 
-  renderLobby(code, oppStatus) {
+  renderLobby(code, oppStatus, selfNickname = '') {
     if (this.els.sessionCodeValue) {
       this.els.sessionCodeValue.textContent = code || '------';
+    }
+    if (this.els.placementSelfName && selfNickname) {
+      this.els.placementSelfName.textContent = selfNickname;
     }
     if (!this.els.opponentCard || !this.els.opponentStatus) return;
 
@@ -109,15 +114,24 @@ export class HudView {
     grid = null,
     remainingShips = [],
     orientation = 'HORIZONTAL',
+    selfNickname = '',
     onDockPointerDown = null,
     onGridPointerDown = null,
   } = {}) {
     const remaining = remainingShips.length;
+    const isReady = ready && remaining === 0;
+
+    if (this.els.placementSelfName && selfNickname) {
+      this.els.placementSelfName.textContent = selfNickname;
+    }
+    if (this.els.placementSelfCard) {
+      this.els.placementSelfCard.dataset.active = isReady ? 'true' : 'false';
+    }
 
     if (this.els.btnReady) {
       this.els.btnReady.disabled = remaining > 0;
-      this.els.btnReady.textContent = ready && remaining === 0 ? 'Отмена' : 'Готово';
-      this.els.btnReady.classList.toggle('btn--ready-active', ready && remaining === 0);
+      this.els.btnReady.textContent = isReady ? 'Отмена' : 'Готово';
+      this.els.btnReady.classList.toggle('btn--ready-active', isReady);
     }
     if (this.els.btnAutoPlace) this.els.btnAutoPlace.disabled = ready;
     if (this.els.btnRotateShip) {
@@ -129,7 +143,7 @@ export class HudView {
 
     if (this.els.placementHint) {
       if (remaining > 0) {
-        this.els.placementHint.textContent = `Осталось расположить кораблей: ${remaining}`;
+        this.els.placementHint.textContent = `Перетащите корабли на поле: ${remaining}`;
       } else if (ready) {
         this.els.placementHint.textContent = 'Вы готовы — ожидание соперника...';
       } else {

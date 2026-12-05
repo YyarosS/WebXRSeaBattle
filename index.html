@@ -121,13 +121,25 @@
     <!-- Экран 2: Расстановка кораблей -->
     <section id="screen-placement" class="screen hidden">
       <div class="card placement-card">
-        <div id="opponent-card" class="battle-player battle-player--opponent placement-opponent" data-state="empty">
-          <span id="opponent-status" class="battle-player__name">Ожидание соперника...</span>
-          <div id="opponent-avatar" class="battle-player__avatar" aria-hidden="true">
-            <svg class="icon-person" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <circle cx="24" cy="15" r="8" fill="currentColor" />
-              <path d="M10 40C10 32.268 16.268 26 24 26C31.732 26 38 32.268 38 40" fill="currentColor" />
-            </svg>
+        <div class="placement-players">
+          <div id="placement-self-card" class="battle-player battle-player--self" data-active="false">
+            <div class="battle-player__avatar" aria-hidden="true">
+              <svg class="icon-person" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="24" cy="15" r="8" fill="currentColor" />
+                <path d="M10 40C10 32.268 16.268 26 24 26C31.732 26 38 32.268 38 40" fill="currentColor" />
+              </svg>
+            </div>
+            <span id="placement-self-name" class="battle-player__name">Капитан</span>
+          </div>
+
+          <div id="opponent-card" class="battle-player battle-player--opponent placement-opponent" data-state="empty" data-active="false">
+            <span id="opponent-status" class="battle-player__name">Ожидание соперника...</span>
+            <div id="opponent-avatar" class="battle-player__avatar" aria-hidden="true">
+              <svg class="icon-person" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="24" cy="15" r="8" fill="currentColor" />
+                <path d="M10 40C10 32.268 16.268 26 24 26C31.732 26 38 32.268 38 40" fill="currentColor" />
+              </svg>
+            </div>
           </div>
         </div>
 
@@ -136,6 +148,12 @@
             ← В меню
           </button>
 
+          <div class="placement-toolbar">
+            <button id="btn-auto-place" class="btn btn--tiny" type="button">Случайно</button>
+            <button id="btn-rotate-ship" class="btn btn--tiny" type="button">Повернуть: Гориз.</button>
+            <button id="btn-clear-board" class="btn btn--tiny" type="button">Очистить</button>
+          </div>
+
           <div id="session-code-block" class="session-badge">
             <span class="session-badge__label">Код сессии</span>
             <strong id="session-code-value" class="session-badge__code">------</strong>
@@ -143,18 +161,10 @@
         </header>
 
         <div class="placement-body">
-          <div class="placement-stage">
-            <div class="placement-toolbar">
-              <button id="btn-auto-place" class="btn btn--tiny" type="button">Случайно</button>
-              <button id="btn-rotate-ship" class="btn btn--tiny" type="button">Повернуть: Гориз.</button>
-              <button id="btn-clear-board" class="btn btn--tiny" type="button">Очистить</button>
-            </div>
-            <p id="placement-hint" class="placement-hint">Осталось расположить кораблей: 10</p>
-            <div id="placement-grid" class="board-grid" aria-label="Поле расстановки 10 на 10"></div>
-          </div>
+          <p id="placement-hint" class="placement-hint">Перетащите корабли на поле: 10</p>
+          <div id="placement-grid" class="board-grid" aria-label="Поле расстановки 10 на 10"></div>
 
           <aside class="ship-dock-panel">
-            <span class="ship-dock-panel__title">Корабли (перетащите на поле)</span>
             <div id="placement-dock" class="ship-dock" aria-label="Док кораблей"></div>
           </aside>
         </div>
