@@ -282,31 +282,33 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  align-self: stretch;
+  width: 40px;
+  height: auto;
   padding: 0;
-  margin-left: 2px;
-  border-radius: 8px;
-  border: 1px solid #4e8c96;
+  margin-left: auto;
+  border: none;
+  border-left: 1px solid #4e8c96;
+  border-radius: 0;
   background-color: #1f334a;
   color: var(--color-light);
   cursor: pointer;
-  transition: border-color var(--transition), background-color var(--transition), color var(--transition), transform var(--transition);
+  transition: border-color var(--transition), background-color var(--transition), color var(--transition);
 }
 
 .session-badge__share:hover {
-  border-color: var(--color-accent);
+  border-left-color: var(--color-accent);
   background-color: #2b4c5e;
   color: var(--color-accent);
 }
 
 .session-badge__share:active {
-  transform: translateY(1px);
+  background-color: #193044;
 }
 
 .session-badge__share .btn__icon {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
 }
 
 /* Экран расстановки кораблей */
@@ -338,20 +340,27 @@ body {
 
 .session-badge {
   display: inline-flex;
-  align-items: center;
+  align-items: stretch;
   gap: 10px;
-  padding: 8px 14px;
+  padding: 0 0 0 14px;
   border-radius: var(--radius-md);
   background-color: #27183e;
   border: 1px solid #4e8c96;
+  overflow: hidden;
 }
 
 .session-badge__label {
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 0;
   font-size: 0.85rem;
   color: #b7d7d2;
 }
 
 .session-badge__code {
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 0;
   font-size: 1.1rem;
   letter-spacing: 0.14em;
   color: var(--color-accent);
