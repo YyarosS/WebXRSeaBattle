@@ -593,4 +593,60 @@ describe('AppController', () => {
       globalThis.window = prevWin;
     }
   });
+
+  it('btnReady atomically submits fleet and toggles ready for both host and guest', async () => {
+    const doc = makeMockDocument();
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+    globalThis.document = doc;
+    globalThis.window = {
+      location: { search: '', href: 'https://example.com/' },
+      addEventListener() {},
+      removeEventListener() {},
+    };
+
+    try {
+      const transport = new MockTransport();
+      const hostSession = new HostGameSession({ transport });
+      const app = new AppController({ THREE: null, GLTFLoader: null, doc });
+      app._bindUiEvents();
+      app.sessionClient = new LocalHostClientAdapter(hostSession);
+      app._attachClientCallbacks();
+      await app.sessionClient.connect('', 'Host');
+
+      app._autoPlaceDraft();
+      assert.equal(app.hudView.els.btnReady.disabled, false);
+
+      // Click Ready as Host -> becomes ready ("Отмена")
+      app.hudView.els.btnReady.dispatchEvent('click');
+      assert.equal(app.currentView.selfReady, true);
+      assert.equal(app.hudView.els.btnReady.textContent, 'Отмена');
+
+      // Click again -> cancels ready ("Готово")
+      app.hudView.els.btnReady.dispatchEvent('click');
+      assert.equal(app.currentView.selfReady, false);
+      assert.equal(app.hudView.els.btnReady.textContent, 'Готово');
+
+      // Click Ready again, then Guest sends single atomic PLAYER_READY with ships -> BATTLE starts
+      app.hudView.els.btnReady.dispatchEvent('click');
+      assert.equal(app.currentView.selfReady, true);
+
+      transport.emitMessage('guest-peer', {
+        type: MessageType.JOIN_REQUEST,
+        payload: { nickname: 'Guest' },
+      });
+      transport.emitMessage('guest-peer', {
+        type: MessageType.PLAYER_READY,
+        payload: {
+          ready: true,
+          ships: app._draftBoard.ships.map((s) => s.toJSON()),
+        },
+      });
+      assert.equal(hostSession.engine.phase, GamePhase.BATTLE);
+      assert.equal(app.currentView.phase, GamePhase.BATTLE);
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.window = prevWin;
+    }
+  });
 });
