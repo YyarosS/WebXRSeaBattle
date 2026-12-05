@@ -294,15 +294,8 @@ export class MqttRelayTransport extends IPeerTransport {
     this.brokers = brokers;
     this.client = null;
     this._localPeerId = '';
-    this._activeBrokerIndex = -1;
-    this._outbox = [];
-    this._pendingPublishes = 0;
-    this._onDrain = null;
-    this._closed = false;
     this._messageHandlers = [];
     this._disconnectHandlers = [];
-    this._reconnectHandlers = [];
-    this._wakeHandler = null;
   }
 
   _requireMqtt() {
@@ -313,48 +306,14 @@ export class MqttRelayTransport extends IPeerTransport {
     return mqttLib;
   }
 
-  _flushOutbox() {
-    if (!this.client || !this.client.connected || this._outbox.length === 0) return;
-    const pending = this._outbox.splice(0, this._outbox.length);
-    for (const { topic, payload } of pending) {
-      this.client.publish(topic, payload, { qos: 1 });
-    }
-  }
-
-  _bindWakeListeners() {
-    if (this._wakeHandler || typeof window === 'undefined') return;
-    this._wakeHandler = () => {
-      if (this._closed || !this.client) return;
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (!this.client.connected && typeof this.client.reconnect === 'function') {
-        try { this.client.reconnect(); } catch { /* ignore */ }
-      }
-    };
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', this._wakeHandler);
-    }
-    window.addEventListener('online', this._wakeHandler);
-  }
-
-  _unbindWakeListeners() {
-    if (!this._wakeHandler || typeof window === 'undefined') return;
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('visibilitychange', this._wakeHandler);
-    }
-    window.removeEventListener('online', this._wakeHandler);
-    this._wakeHandler = null;
-  }
-
-  _connectToBroker(brokerUrl, localPeerId, timeoutMs = 5000) {
+  _connectToBroker(brokerUrl, localPeerId, timeoutMs = 6000) {
     const mqttLib = this._requireMqtt();
     return new Promise((resolve, reject) => {
       let settled = false;
       const clientId = `sb_${localPeerId}_${Math.random().toString(36).slice(2, 7)}`;
-      const inboxTopic = `${MQTT_TOPIC_PREFIX}${localPeerId}`;
       const client = mqttLib.connect(brokerUrl, {
         clientId,
         clean: true,
-        keepalive: 20,
         connectTimeout: timeoutMs,
         reconnectPeriod: 0,
       });
@@ -371,41 +330,15 @@ export class MqttRelayTransport extends IPeerTransport {
         done(reject, new Error(`Таймаут брокера ${brokerUrl}`));
       }, timeoutMs);
 
-      // Подписываемся на входящие сообщения ДО subscribe, чтобы не потерять первый пакет
-      client.on('message', (_topic, payloadBuf) => {
-        if (this.client !== client) return;
-        try {
-          const text = typeof payloadBuf === 'string' ? payloadBuf : payloadBuf.toString();
-          const envelope = JSON.parse(text);
-          if (!envelope || envelope.from === this._localPeerId) return;
-          this._messageHandlers.forEach((cb) => cb(envelope.from, envelope.msg));
-        } catch {
-          // Игнорируем некорректные пакеты
-        }
-      });
-
       client.on('connect', () => {
-        const isReconnect = settled;
+        const inboxTopic = `${MQTT_TOPIC_PREFIX}${localPeerId}`;
         client.subscribe(inboxTopic, { qos: 1 }, (err) => {
           if (err) {
-            if (!settled) {
-              try { client.end(true); } catch { /* ignore */ }
-              done(reject, err);
-            }
+            try { client.end(true); } catch { /* ignore */ }
+            done(reject, err);
             return;
           }
-          if (!settled) {
-            // После успешного первичного подключения включаем автопереподключение при обрывах
-            if (client.options) {
-              client.options.reconnectPeriod = 2000;
-            }
-            done(resolve, client);
-          } else if (this.client === client && !this._closed) {
-            this._flushOutbox();
-            if (isReconnect) {
-              this._reconnectHandlers.forEach((cb) => cb());
-            }
-          }
+          done(resolve, client);
         });
       });
 
@@ -418,24 +351,12 @@ export class MqttRelayTransport extends IPeerTransport {
     });
   }
 
-  _disconnectCurrentClient() {
-    if (!this.client) return;
-    const prev = this.client;
-    this.client = null;
-    try { prev.end(true); } catch { /* ignore */ }
-  }
-
-  async _open(localPeerId, startBrokerIndex = 0) {
-    this._closed = false;
+  async _open(localPeerId) {
     this._localPeerId = localPeerId;
-    this._disconnectCurrentClient();
-
     let lastErr = null;
-    for (let i = startBrokerIndex; i < this.brokers.length; i += 1) {
-      const brokerUrl = this.brokers[i];
+    for (const brokerUrl of this.brokers) {
       try {
         this.client = await this._connectToBroker(brokerUrl, localPeerId);
-        this._activeBrokerIndex = i;
         break;
       } catch (err) {
         lastErr = err;
@@ -448,51 +369,33 @@ export class MqttRelayTransport extends IPeerTransport {
       );
     }
 
-    this._bindWakeListeners();
-    this._flushOutbox();
-  }
-
-  async switchToNextBroker() {
-    if (this._closed || !this._localPeerId) return false;
-    const nextIndex = this._activeBrokerIndex + 1;
-    if (nextIndex >= this.brokers.length) return false;
-    try {
-      await this._open(this._localPeerId, nextIndex);
-      return true;
-    } catch {
-      return false;
-    }
+    this.client.on('message', (_topic, payloadBuf) => {
+      try {
+        const text = typeof payloadBuf === 'string' ? payloadBuf : payloadBuf.toString();
+        const envelope = JSON.parse(text);
+        if (!envelope || envelope.from === this._localPeerId) return;
+        this._messageHandlers.forEach((cb) => cb(envelope.from, envelope.msg));
+      } catch {
+        // Игнорируем некорректные пакеты
+      }
+    });
   }
 
   async host(peerId) {
-    await this._open(peerId, 0);
+    await this._open(peerId);
   }
 
   async connect(peerId) {
     const guestId = `guest-${Math.random().toString(36).slice(2, 9)}`;
-    await this._open(guestId, 0);
+    await this._open(guestId);
     this._remotePeerId = peerId;
   }
 
   send(peerId, msg) {
-    if (this._closed) return;
+    if (!this.client || !this.client.connected) return;
     const topic = `${MQTT_TOPIC_PREFIX}${peerId}`;
     const payload = JSON.stringify({ from: this._localPeerId, msg });
-    if (this.client && this.client.connected) {
-      this._pendingPublishes += 1;
-      this.client.publish(topic, payload, { qos: 1 }, () => {
-        this._pendingPublishes = Math.max(0, this._pendingPublishes - 1);
-        if (this._pendingPublishes === 0 && this._onDrain) {
-          const cb = this._onDrain;
-          this._onDrain = null;
-          cb();
-        }
-      });
-      return;
-    }
-    if (this._outbox.length < 50) {
-      this._outbox.push({ topic, payload });
-    }
+    this.client.publish(topic, payload, { qos: 1 });
   }
 
   onMessage(cb) {
@@ -503,47 +406,21 @@ export class MqttRelayTransport extends IPeerTransport {
     this._disconnectHandlers.push(cb);
   }
 
-  onReconnect(cb) {
-    this._reconnectHandlers.push(cb);
-  }
-
   close() {
-    this._closed = true;
-    this._unbindWakeListeners();
-    this._outbox = [];
     this._messageHandlers = [];
     this._disconnectHandlers = [];
-    this._reconnectHandlers = [];
-    if (!this.client) return;
-
-    const client = this.client;
-    this.client = null;
-    if (client.options) {
-      client.options.reconnectPeriod = 0;
-    }
-
-    let ended = false;
-    const doEnd = () => {
-      if (ended) return;
-      ended = true;
-      this._onDrain = null;
-      this._pendingPublishes = 0;
+    if (this.client) {
+      const client = this.client;
+      this.client = null;
       try {
+        // Плавное закрытие позволяет отправить буферизованный пакет PLAYER_LEFT перед разрывом соединения
         client.end(false);
         setTimeout(() => {
           try { client.end(true); } catch { /* ignore */ }
-        }, 300);
+        }, 500);
       } catch {
         try { client.end(true); } catch { /* ignore */ }
       }
-    };
-
-    // Ждём подтверждения (PUBACK) от брокера для отправленного PLAYER_LEFT перед закрытием сокета
-    if (this._pendingPublishes > 0) {
-      this._onDrain = () => setTimeout(doEnd, 80);
-      setTimeout(doEnd, 800);
-    } else {
-      setTimeout(doEnd, 150);
     }
   }
 }

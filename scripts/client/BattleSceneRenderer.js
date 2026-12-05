@@ -24,7 +24,6 @@ export class BattleSceneRenderer {
     this._ownCells = [];
     this._enemyCells = [];
     this._cellMaterials = null;
-    this._markerAssets = null;
     this._ownShipsGroup = null;
     this._enemyShipsGroup = null;
     this._ownMarkersGroup = null;
@@ -98,38 +97,6 @@ export class BattleSceneRenderer {
         }),
       ]),
     );
-
-    this._markerAssets = {
-      missGeom: new THREE.TorusGeometry(this._cellSize * 0.24, 0.014, 8, 18),
-      missMat: new THREE.MeshStandardMaterial({
-        color: 0xdaf7ff,
-        emissive: 0x65ddd6,
-        emissiveIntensity: 0.25,
-        roughness: 0.3,
-      }),
-      flameGeom: new THREE.ConeGeometry(this._cellSize * 0.22, this._cellSize * 0.65, 7),
-      flameHitMat: new THREE.MeshStandardMaterial({
-        color: 0xff8f00,
-        emissive: 0xff5722,
-        emissiveIntensity: 0.85,
-        roughness: 0.4,
-      }),
-      flameSunkMat: new THREE.MeshStandardMaterial({
-        color: 0xff3d00,
-        emissive: 0xd50000,
-        emissiveIntensity: 0.85,
-        roughness: 0.4,
-      }),
-      smokeGeom: new THREE.SphereGeometry(this._cellSize * 0.16, 8, 8),
-      smokeMat: new THREE.MeshStandardMaterial({
-        color: 0x2b2b33,
-        transparent: true,
-        opacity: 0.65,
-        roughness: 0.9,
-      }),
-      shellGeom: new THREE.SphereGeometry(0.045, 10, 10),
-      shellMat: new THREE.MeshBasicMaterial({ color: 0xffe082 }),
-    };
 
     this.sceneRoot = new THREE.Group();
     this.scene.add(this.sceneRoot);
@@ -372,8 +339,7 @@ export class BattleSceneRenderer {
 
   _renderBoardMarkers(group, grid) {
     const THREE = this.THREE;
-    const assets = this._markerAssets;
-    if (!group || !Array.isArray(grid) || !assets) return;
+    if (!group || !Array.isArray(grid)) return;
 
     while (group.children.length > 0) {
       group.remove(group.children[0]);
@@ -387,7 +353,14 @@ export class BattleSceneRenderer {
 
         if (state === CellState.MISS) {
           // Белое кольцо всплеска на воде
-          const ring = new THREE.Mesh(assets.missGeom, assets.missMat);
+          const ringGeom = new THREE.TorusGeometry(this._cellSize * 0.24, 0.014, 8, 18);
+          const ringMat = new THREE.MeshStandardMaterial({
+            color: 0xdaf7ff,
+            emissive: 0x65ddd6,
+            emissiveIntensity: 0.25,
+            roughness: 0.3,
+          });
+          const ring = new THREE.Mesh(ringGeom, ringMat);
           ring.rotation.x = Math.PI / 2;
           ring.position.set(px, 0.032, pz);
           group.add(ring);
@@ -396,14 +369,25 @@ export class BattleSceneRenderer {
           const fireGroup = new THREE.Group();
           fireGroup.position.set(px, 0.04, pz);
 
-          const flame = new THREE.Mesh(
-            assets.flameGeom,
-            state === CellState.SUNK ? assets.flameSunkMat : assets.flameHitMat,
-          );
+          const flameGeom = new THREE.ConeGeometry(this._cellSize * 0.22, this._cellSize * 0.65, 7);
+          const flameMat = new THREE.MeshStandardMaterial({
+            color: state === CellState.SUNK ? 0xff3d00 : 0xff8f00,
+            emissive: state === CellState.SUNK ? 0xd50000 : 0xff5722,
+            emissiveIntensity: 0.85,
+            roughness: 0.4,
+          });
+          const flame = new THREE.Mesh(flameGeom, flameMat);
           flame.position.y = this._cellSize * 0.32;
           fireGroup.add(flame);
 
-          const smoke = new THREE.Mesh(assets.smokeGeom, assets.smokeMat);
+          const smokeGeom = new THREE.SphereGeometry(this._cellSize * 0.16, 8, 8);
+          const smokeMat = new THREE.MeshStandardMaterial({
+            color: 0x2b2b33,
+            transparent: true,
+            opacity: 0.65,
+            roughness: 0.9,
+          });
+          const smoke = new THREE.Mesh(smokeGeom, smokeMat);
           smoke.position.set(0.02, this._cellSize * 0.72, -0.01);
           fireGroup.add(smoke);
 
@@ -429,13 +413,11 @@ export class BattleSceneRenderer {
 
   playShotEffect(result, view = this._lastView) {
     const THREE = this.THREE;
-    const assets = this._markerAssets;
-    if (!THREE || !result || !result.coord || !this._effectsGroup || !assets) return;
+    if (!THREE || !result || !result.coord || !this._effectsGroup) return;
 
+    // Если промах — ход уже перешёл к другому игроку; если попадание/потопление — ход остался у стрелявшего
     const isMyTurnNow = view ? view.currentTurnPlayerId === view.selfPlayerId : true;
-    const shooterIsSelf = result.shooterId && view?.selfPlayerId
-      ? result.shooterId === view.selfPlayerId
-      : (result.outcome === 'MISS' ? !isMyTurnNow : isMyTurnNow);
+    const shooterIsSelf = result.outcome === 'MISS' ? !isMyTurnNow : isMyTurnNow;
     const fromZ = shooterIsSelf ? this._ownTargetZ : this._enemyTargetZ;
     const toZ = shooterIsSelf ? this._enemyTargetZ : this._ownTargetZ;
 
@@ -443,7 +425,9 @@ export class BattleSceneRenderer {
     const targetZ = toZ + result.coord.y * this._step - this._halfBoard;
 
     // Снаряд летит со стороны атакующего поля в выбранную клетку атакуемого по параболе
-    const shell = new THREE.Mesh(assets.shellGeom, assets.shellMat);
+    const shellGeom = new THREE.SphereGeometry(0.045, 10, 10);
+    const shellMat = new THREE.MeshBasicMaterial({ color: 0xffe082 });
+    const shell = new THREE.Mesh(shellGeom, shellMat);
 
     const start = new THREE.Vector3(0, 0.3, fromZ);
     const end = new THREE.Vector3(targetX, 0.06, targetZ);
