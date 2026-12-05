@@ -48,3 +48,4 @@
 # Лёгкие low-poly модели и маркер для GitHub Pages храним обычными бинарниками (без LFS)
 Models/LP_Models/*.glb !filter !diff !merge binary
 assets/*.png !filter !diff !merge binary
+icons/*.png !filter !diff !merge binary
