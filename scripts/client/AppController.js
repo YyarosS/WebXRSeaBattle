@@ -58,7 +58,38 @@ export class AppController {
       this.hudView.els.joinPanel?.classList.remove('hidden');
     }
 
+    await this._refreshHistoryVisibility();
     this.hudView.setScreen('menu');
+  }
+
+  async _refreshHistoryVisibility() {
+    try {
+      const records = await this.historyRepo.loadAll();
+      this.hudView.setHistoryVisible(Array.isArray(records) && records.length > 0);
+    } catch {
+      this.hudView.setHistoryVisible(false);
+    }
+  }
+
+  _buildSharePayload() {
+    const code = this._sessionCode || this.sessionClient?.sessionCode || '';
+    const url = new URL(window.location.href);
+    url.search = '';
+    url.hash = '';
+    if (code) {
+      url.searchParams.set('code', code);
+    }
+    const inviteUrl = url.toString();
+    const shareText = `Присоединяйся в «Морской бой — WebAR»! Код комнаты: ${code}`;
+    return { code, inviteUrl, shareText };
+  }
+
+  async _copyText(text) {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+    return false;
   }
 
   _getNickname() {
@@ -111,6 +142,7 @@ export class AppController {
       if (!file) return;
       const records = await this.historyRepo.importJsonFile(file);
       this.hudView.renderHistory(records);
+      await this._refreshHistoryVisibility();
     });
 
     els.btnAutoPlace?.addEventListener('click', () => {
@@ -179,6 +211,33 @@ export class AppController {
     els.sessionCodeBlock?.addEventListener('click', () => {
       if (!this._sessionCode || !navigator.clipboard) return;
       navigator.clipboard.writeText(this._sessionCode).catch(() => {});
+    });
+    els.btnShareCode?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const { code, inviteUrl, shareText } = this._buildSharePayload();
+      if (!code) return;
+      this.hudView.openShareModal(code, inviteUrl, shareText);
+    });
+    els.btnCloseShare?.addEventListener('click', () => this.hudView.hideShareModal());
+    els.shareModal?.addEventListener('click', (e) => {
+      if (e.target === els.shareModal) this.hudView.hideShareModal();
+    });
+    els.shareBtnDiscord?.addEventListener('click', async () => {
+      const { inviteUrl, shareText } = this._buildSharePayload();
+      const copied = await this._copyText(`${shareText}\n${inviteUrl}`).catch(() => false);
+      this.hudView.showShareFeedback(
+        copied
+          ? 'Приглашение скопировано — вставьте его в чат Discord.'
+          : 'Откройте Discord и отправьте код комнаты вручную.',
+      );
+      window.open('https://discord.com/channels/@me', '_blank', 'noopener,noreferrer');
+    });
+    els.btnCopyShareCode?.addEventListener('click', async () => {
+      const { inviteUrl, shareText } = this._buildSharePayload();
+      const copied = await this._copyText(`${shareText}\n${inviteUrl}`).catch(() => false);
+      this.hudView.showShareFeedback(
+        copied ? 'Приглашение скопировано в буфер обмена.' : 'Не удалось скопировать автоматически.',
+      );
     });
     els.btnGameExit?.addEventListener('click', () => this.leaveSession());
     els.btnSummaryMenu?.addEventListener('click', () => this.leaveSession());
@@ -262,6 +321,7 @@ export class AppController {
     this.sessionClient.onStateUpdate((view) => this._onStateUpdate(view));
     this.sessionClient.onMatchFinished((summary) => {
       this.hudView.renderMatchSummary(summary);
+      this._refreshHistoryVisibility();
     });
   }
 
@@ -752,6 +812,8 @@ export class AppController {
     this._draftBoard.clear();
     this._selectedShipId = null;
     this.hudView.hideMatchSummary();
+    this.hudView.hideShareModal();
+    this._refreshHistoryVisibility();
     this.hudView.setScreen('menu');
   }
 }

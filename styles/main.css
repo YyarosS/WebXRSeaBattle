@@ -247,6 +247,57 @@ body {
   border-color: var(--color-accent);
 }
 
+.btn--with-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.btn__icon {
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
+  filter: brightness(0) invert(95%) sepia(10%) saturate(450%) hue-rotate(110deg) brightness(105%) contrast(100%);
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.btn--tiny .btn__icon {
+  width: 14px;
+  height: 14px;
+}
+
+.session-badge__share {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  margin-left: 2px;
+  border-radius: 8px;
+  border: 1px solid #4e8c96;
+  background-color: #1f334a;
+  cursor: pointer;
+  transition: border-color var(--transition), background-color var(--transition), transform var(--transition);
+}
+
+.session-badge__share:hover {
+  border-color: var(--color-accent);
+  background-color: #2b4c5e;
+}
+
+.session-badge__share:active {
+  transform: translateY(1px);
+}
+
+.session-badge__share .btn__icon {
+  width: 14px;
+  height: 14px;
+}
+
 /* Экран расстановки кораблей */
 .placement-card {
   max-width: 820px;
@@ -932,6 +983,43 @@ body {
 .file-btn {
   display: inline-flex;
   align-items: center;
+}
+
+.share-modal__code-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background-color: #27183e;
+  border: 1px solid #4e8c96;
+}
+
+.share-social-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.share-social-btn {
+  padding: 11px 14px;
+  font-size: 0.95rem;
+}
+
+.share-social-btn--tg:hover {
+  border-color: #2aabee;
+}
+
+.share-social-btn--wa:hover {
+  border-color: #25d366;
+}
+
+.share-social-btn--vk:hover {
+  border-color: #4c75a3;
+}
+
+.share-social-btn--dc:hover {
+  border-color: #5865f2;
 }
 
 @media (max-width: 640px) {

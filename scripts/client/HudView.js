@@ -32,6 +32,7 @@ export class HudView {
       btnBackMenu: doc.getElementById('btn-back-menu'),
       sessionCodeBlock: doc.getElementById('session-code-block'),
       sessionCodeValue: doc.getElementById('session-code-value'),
+      btnShareCode: doc.getElementById('btn-share-code'),
       placementGrid: doc.getElementById('placement-grid'),
       placementDock: doc.getElementById('placement-dock'),
       btnAutoPlace: doc.getElementById('btn-auto-place'),
@@ -69,6 +70,16 @@ export class HudView {
       btnExportHistory: doc.getElementById('btn-export-history'),
       inputImportHistory: doc.getElementById('input-import-history'),
       btnCloseHistory: doc.getElementById('btn-close-history'),
+
+      shareModal: doc.getElementById('modal-share'),
+      shareModalCode: doc.getElementById('share-modal-code'),
+      shareLinkTelegram: doc.getElementById('share-link-telegram'),
+      shareLinkWhatsapp: doc.getElementById('share-link-whatsapp'),
+      shareLinkVk: doc.getElementById('share-link-vk'),
+      shareBtnDiscord: doc.getElementById('share-btn-discord'),
+      btnCopyShareCode: doc.getElementById('btn-copy-share-code'),
+      btnCloseShare: doc.getElementById('btn-close-share'),
+      shareFeedback: doc.getElementById('share-feedback'),
     };
   }
 
@@ -83,6 +94,43 @@ export class HudView {
     if (!this.els.joinError) return;
     this.els.joinError.textContent = message;
     this.els.joinError.classList.toggle('hidden', !message);
+  }
+
+  setHistoryVisible(visible) {
+    this.els.btnOpenHistory?.classList.toggle('hidden', !visible);
+  }
+
+  openShareModal(code, inviteUrl, shareText) {
+    if (!this.els.shareModal) return;
+    if (this.els.shareModalCode) {
+      this.els.shareModalCode.textContent = code || '------';
+    }
+    const encodedUrl = encodeURIComponent(inviteUrl);
+    const encodedText = encodeURIComponent(shareText);
+    const encodedCombined = encodeURIComponent(`${shareText}\n${inviteUrl}`);
+
+    if (this.els.shareLinkTelegram) {
+      this.els.shareLinkTelegram.href = `https://t.me/share/url?url=${encodedUrl}&text=${encodedText}`;
+    }
+    if (this.els.shareLinkWhatsapp) {
+      this.els.shareLinkWhatsapp.href = `https://wa.me/?text=${encodedCombined}`;
+    }
+    if (this.els.shareLinkVk) {
+      this.els.shareLinkVk.href = `https://vk.com/share.php?url=${encodedUrl}&title=${encodeURIComponent('Морской бой — WebAR')}&comment=${encodedText}`;
+    }
+    this.showShareFeedback('');
+    this.els.shareModal.classList.remove('hidden');
+  }
+
+  hideShareModal() {
+    this.els.shareModal?.classList.add('hidden');
+    this.showShareFeedback('');
+  }
+
+  showShareFeedback(message) {
+    if (!this.els.shareFeedback) return;
+    this.els.shareFeedback.textContent = message;
+    this.els.shareFeedback.classList.toggle('hidden', !message);
   }
 
   renderLobby(code, oppStatus, selfNickname = '') {

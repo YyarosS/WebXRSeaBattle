@@ -91,7 +91,7 @@
             <button id="btn-show-join" class="btn btn--secondary" type="button">
               Присоединиться к игре
             </button>
-            <button id="btn-open-history" class="btn btn--ghost" type="button">
+            <button id="btn-open-history" class="btn btn--ghost hidden" type="button">
               История боёв
             </button>
           </div>
@@ -144,19 +144,29 @@
         </div>
 
         <header class="placement-header">
-          <button id="btn-back-menu" class="btn btn--ghost" type="button">
-            ← В меню
+          <button id="btn-back-menu" class="btn btn--ghost btn--with-icon" type="button">
+            <img class="btn__icon" src="icons/sign-out-option.png" alt="" aria-hidden="true">
+            <span>В меню</span>
           </button>
 
           <div class="placement-toolbar">
             <button id="btn-auto-place" class="btn btn--tiny" type="button">Случайно</button>
-            <button id="btn-rotate-ship" class="btn btn--tiny" type="button">Повернуть</button>
-            <button id="btn-clear-board" class="btn btn--tiny" type="button">Очистить</button>
+            <button id="btn-rotate-ship" class="btn btn--tiny btn--with-icon" type="button">
+              <img class="btn__icon" src="icons/circle-of-two-clockwise-arrows-rotation.png" alt="" aria-hidden="true">
+              <span>Повернуть</span>
+            </button>
+            <button id="btn-clear-board" class="btn btn--tiny btn--with-icon" type="button">
+              <img class="btn__icon" src="icons/broom.png" alt="" aria-hidden="true">
+              <span>Очистить</span>
+            </button>
           </div>
 
           <div id="session-code-block" class="session-badge">
-            <span class="session-badge__label">Код сессии</span>
+            <span class="session-badge__label">Код</span>
             <strong id="session-code-value" class="session-badge__code">------</strong>
+            <button id="btn-share-code" class="session-badge__share" type="button" title="Поделиться кодом" aria-label="Поделиться кодом">
+              <img class="btn__icon" src="icons/share.png" alt="" aria-hidden="true">
+            </button>
           </div>
         </header>
 
@@ -268,6 +278,30 @@
           <input id="input-import-history" type="file" accept=".json,application/json" hidden>
         </label>
       </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно шаринга кода сессии -->
+  <div id="modal-share" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
+    <div class="card modal__card">
+      <header class="modal__header">
+        <h2 id="share-modal-title" class="modal__title">Поделиться кодом</h2>
+        <button id="btn-close-share" class="btn btn--ghost" type="button">Закрыть</button>
+      </header>
+      <div class="share-modal__code-box">
+        <span class="session-badge__label">Код комнаты</span>
+        <strong id="share-modal-code" class="session-badge__code">------</strong>
+      </div>
+      <div class="share-social-grid">
+        <a id="share-link-telegram" class="btn btn--secondary share-social-btn share-social-btn--tg" href="#" target="_blank" rel="noopener noreferrer">Telegram</a>
+        <a id="share-link-whatsapp" class="btn btn--secondary share-social-btn share-social-btn--wa" href="#" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+        <a id="share-link-vk" class="btn btn--secondary share-social-btn share-social-btn--vk" href="#" target="_blank" rel="noopener noreferrer">VK</a>
+        <button id="share-btn-discord" class="btn btn--secondary share-social-btn share-social-btn--dc" type="button">Discord</button>
+      </div>
+      <div class="modal__actions">
+        <button id="btn-copy-share-code" class="btn btn--primary" type="button">Скопировать приглашение</button>
+      </div>
+      <p id="share-feedback" class="form-error hidden" role="status"></p>
     </div>
   </div>
 
