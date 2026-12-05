@@ -110,19 +110,7 @@ export class ShipModelLoader {
           const mats = Array.isArray(node.material) ? node.material : [node.material];
           const clonedMats = mats.map((m) => {
             const c = m.clone();
-            if (c.color && typeof c.color.clone === 'function') {
-              c.color = c.color.clone().lerp(tint, sunk ? 0.5 : 0.65);
-              if (sunk) {
-                c.color.multiplyScalar(0.5);
-              }
-            }
-            if (c.emissive && typeof c.emissive.setHex === 'function') {
-              c.emissive.setHex(tintHex);
-              if (sunk && typeof c.emissive.lerp === 'function') {
-                c.emissive.lerp(new THREE.Color(0x5a140a), 0.55);
-              }
-              c.emissiveIntensity = sunk ? 0.3 : 0.16;
-            }
+            this._applyCamoTintMaterial(c, { tint, tintHex, sunk });
             return c;
           });
           node.material = Array.isArray(node.material) ? clonedMats : clonedMats[0];
@@ -208,5 +196,64 @@ export class ShipModelLoader {
     }
 
     return wrapper;
+  }
+
+  _applyCamoTintMaterial(mat, { tint, tintHex, sunk }) {
+    if (!mat) return;
+
+    // Для потопленных кораблей затемняем корпус и добавляем тёплый тлеющий отблеск,
+    // но не заливаем всю модель сплошным цветом — сам tint игрока идёт по маске камуфляжа.
+    if (sunk) {
+      if (mat.color && typeof mat.color.clone === 'function') {
+        mat.color = mat.color.clone().multiplyScalar(0.52);
+      }
+      if (mat.emissive && typeof mat.emissive.setHex === 'function') {
+        mat.emissive.setHex(0x3a0f08);
+        mat.emissiveIntensity = 0.35;
+      }
+    }
+
+    mat.userData = {
+      ...(mat.userData || {}),
+      playerTintHex: tintHex,
+      camoMaskTint: true,
+    };
+
+    // Инъекция маски камуфляжа в стандартный PBR-шейдер Three.js:
+    // на текстурах кораблей светлые пятна камуфляжа лежат в диапазоне линейной яркости 0.18–0.23,
+    // тогда как палуба/основа ~0.09–0.13, а тёмная ватерлиния ~0.02.
+    mat.customProgramCacheKey = () => 'ship-camo-mask-tint-v1';
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uPlayerTint = { value: tint };
+      shader.uniforms.uTintStrength = { value: sunk ? 0.72 : 0.92 };
+      shader.uniforms.uTintEmissive = { value: sunk ? 0.08 : 0.18 };
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+uniform vec3 uPlayerTint;
+uniform float uTintStrength;
+uniform float uTintEmissive;`,
+        )
+        .replace(
+          '#include <map_fragment>',
+          `float shipCamoMask = 0.0;
+#ifdef USE_MAP
+  vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+  float texLuma = dot( sampledDiffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+  shipCamoMask = smoothstep( 0.145, 0.185, texLuma );
+  vec3 tintedCamo = mix( sampledDiffuseColor.rgb, uPlayerTint * ( texLuma * 2.5 + 0.16 ), uTintStrength );
+  sampledDiffuseColor.rgb = mix( sampledDiffuseColor.rgb, tintedCamo, shipCamoMask );
+  diffuseColor *= sampledDiffuseColor;
+#endif`,
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+totalEmissiveRadiance += uPlayerTint * ( shipCamoMask * uTintEmissive );`,
+        );
+    };
+    mat.needsUpdate = true;
   }
 }

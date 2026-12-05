@@ -370,12 +370,23 @@ describe('ShipModelLoader', () => {
 
     const ownShip = loader.createShipMesh(new Ship('s2', 2, { x: 0, y: 0 }, Orientation.HORIZONTAL), 0.22, { isEnemy: false });
     const enemyShip = loader.createShipMesh(new Ship('s3', 2, { x: 0, y: 0 }, Orientation.HORIZONTAL), 0.22, { isEnemy: true });
-    let ownEmissive = null;
-    let enemyEmissive = null;
-    ownShip.traverse((n) => { if (n.isMesh && n.material?.emissive) ownEmissive = n.material.emissive.hex; });
-    enemyShip.traverse((n) => { if (n.isMesh && n.material?.emissive) enemyEmissive = n.material.emissive.hex; });
-    assert.equal(ownEmissive, 0x65ddd6);
-    assert.equal(enemyEmissive, 0xff7043);
+    let ownTint = null;
+    let enemyTint = null;
+    let hasCamoHook = false;
+    ownShip.traverse((n) => {
+      if (n.isMesh && n.material?.userData?.camoMaskTint) {
+        ownTint = n.material.userData.playerTintHex;
+        hasCamoHook = typeof n.material.onBeforeCompile === 'function';
+      }
+    });
+    enemyShip.traverse((n) => {
+      if (n.isMesh && n.material?.userData?.camoMaskTint) {
+        enemyTint = n.material.userData.playerTintHex;
+      }
+    });
+    assert.equal(ownTint, 0x65ddd6);
+    assert.equal(enemyTint, 0xff7043);
+    assert.equal(hasCamoHook, true);
   });
 });
 
