@@ -169,10 +169,7 @@ export class AppController {
       }
       requestMotionPermissions();
       const nextReady = !this.currentView?.selfReady;
-      if (nextReady) {
-        this.sessionClient?.submitFleet(this._draftBoard.ships);
-      }
-      this.sessionClient?.setReady(nextReady);
+      this.sessionClient?.setReady(nextReady, nextReady ? this._draftBoard.ships : null);
     });
 
     // Глобальные обработчики перетаскивания кораблей (мышь и тач)
@@ -386,6 +383,9 @@ export class AppController {
       this.sessionClient = new PeerSessionClient(transport, this.historyRepo);
       this._attachClientCallbacks();
 
+      this.currentView = null;
+      this._draftBoard.clear();
+      this._selectedShipId = null;
       this._sessionCode = code.toUpperCase();
       await this.sessionClient.connect(this._sessionCode, nickname);
       this._sessionCode = this.sessionClient.sessionCode || this._sessionCode;
@@ -394,8 +394,6 @@ export class AppController {
         ready: Boolean(this.currentView?.opponentReady),
         nickname: this.currentView?.opponentNickname || '',
       }, this._getNickname());
-      this._draftBoard.clear();
-      this._selectedShipId = null;
       this.hudView.setScreen('placement');
       this._renderDraftPlacement();
       this._setMenuBusy(false, '');
