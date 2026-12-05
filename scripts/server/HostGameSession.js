@@ -46,10 +46,15 @@ export class HostGameSession {
     }
   }
 
-  _handlePeerLeft(peerId, payload = {}) {
-    const playerId = this._peerToPlayer.get(peerId);
+  _handlePeerLeft(peerId, payload = {}, senderId = '') {
+    let playerId = this._peerToPlayer.get(peerId);
+    if (!playerId && senderId === 'guest' && this.connectedPeers.has('guest')) {
+      playerId = 'guest';
+    }
     if (!playerId) return;
     const nickname = this.engine.getPlayer(playerId)?.nickname || payload?.nickname || '';
+    const mappedPeer = this.connectedPeers.get(playerId);
+    if (mappedPeer) this._peerToPlayer.delete(mappedPeer);
     this._peerToPlayer.delete(peerId);
     this.connectedPeers.delete(playerId);
     this.engine.players.delete(playerId);
@@ -103,7 +108,7 @@ export class HostGameSession {
         if (playerId) this.handleRematchRequest(playerId);
         break;
       case MessageType.PLAYER_LEFT:
-        this._handlePeerLeft(peerId, msg.payload || {});
+        this._handlePeerLeft(peerId, msg.payload || {}, msg.senderId || '');
         break;
       default:
         break;
