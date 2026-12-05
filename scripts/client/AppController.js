@@ -173,10 +173,7 @@ export class AppController {
       }
       requestMotionPermissions();
       const nextReady = !this.currentView?.selfReady;
-      if (nextReady) {
-        this.sessionClient?.submitFleet(this._draftBoard.ships);
-      }
-      this.sessionClient?.setReady(nextReady);
+      this.sessionClient?.setReady(nextReady, nextReady ? this._draftBoard.ships : null);
     });
 
     // Глобальные обработчики перетаскивания кораблей (мышь и тач)
@@ -413,9 +410,6 @@ export class AppController {
     this._rules.generateRandomPlacement(this._draftBoard);
     this._selectedShipId = this._draftBoard.ships.at(-1)?.id ?? null;
     this._renderDraftPlacement();
-    if (this.sessionClient) {
-      this.sessionClient.submitFleet(this._draftBoard.ships);
-    }
   }
 
   _rotateSelectedShip() {
@@ -653,9 +647,6 @@ export class AppController {
 
   _syncDraftAfterEdit() {
     this._renderDraftPlacement();
-    if (this._rules.validateFleet(this._draftBoard.ships)) {
-      this.sessionClient?.submitFleet(this._draftBoard.ships);
-    }
   }
 
   _handleBoardShipPointerDown(e, x, y) {

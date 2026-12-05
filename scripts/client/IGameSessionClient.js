@@ -6,7 +6,7 @@ import { BattleHistoryRecord } from '../server/MatchSummary.js';
 export class IGameSessionClient {
   async connect(_code, _nick) { throw new Error('Not implemented'); }
   submitFleet(_ships) { throw new Error('Not implemented'); }
-  setReady(_ready) { throw new Error('Not implemented'); }
+  setReady(_ready, _ships = null) { throw new Error('Not implemented'); }
   fireShot(_coord) { throw new Error('Not implemented'); }
   requestRematch() { throw new Error('Not implemented'); }
   onStateUpdate(_cb) { throw new Error('Not implemented'); }
@@ -42,8 +42,8 @@ export class LocalHostClientAdapter extends IGameSessionClient {
     return this.hostSession.handleFleetSubmit(this.localPlayerId, ships);
   }
 
-  setReady(ready) {
-    return this.hostSession.handleReadyToggle(this.localPlayerId, ready);
+  setReady(ready, ships = null) {
+    return this.hostSession.handleReadyToggle(this.localPlayerId, ready, ships);
   }
 
   fireShot(coord) {
@@ -197,8 +197,12 @@ export class PeerSessionClient extends IGameSessionClient {
     this._send(MessageType.FLEET_SUBMIT, { ships: serialized });
   }
 
-  setReady(ready) {
-    this._send(MessageType.PLAYER_READY, { ready: Boolean(ready) });
+  setReady(ready, ships = null) {
+    const payload = { ready: Boolean(ready) };
+    if (Array.isArray(ships) && ships.length > 0) {
+      payload.ships = ships.map((s) => (typeof s?.toJSON === 'function' ? s.toJSON() : s));
+    }
+    this._send(MessageType.PLAYER_READY, payload);
   }
 
   fireShot(coord) {

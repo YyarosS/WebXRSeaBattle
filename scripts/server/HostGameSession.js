@@ -66,7 +66,9 @@ export class HostGameSession {
         if (playerId) this.handleFleetSubmit(playerId, msg.payload?.ships || []);
         break;
       case MessageType.PLAYER_READY:
-        if (playerId) this.handleReadyToggle(playerId, Boolean(msg.payload?.ready));
+        if (playerId) {
+          this.handleReadyToggle(playerId, Boolean(msg.payload?.ready), msg.payload?.ships || null);
+        }
         break;
       case MessageType.SHOT_COMMAND:
         if (playerId && msg.payload?.coord) this.handleShotCommand(playerId, msg.payload.coord);
@@ -121,7 +123,10 @@ export class HostGameSession {
     return true;
   }
 
-  handleReadyToggle(playerId, ready) {
+  handleReadyToggle(playerId, ready, ships = null) {
+    if (ready && Array.isArray(ships) && ships.length > 0) {
+      if (!this.engine.submitFleet(playerId, ships)) return false;
+    }
     if (!this.engine.setPlayerReady(playerId, ready)) return false;
     this.synchronizer.broadcastState(this.engine, this.accessPolicy, this.connectedPeers);
     return true;
