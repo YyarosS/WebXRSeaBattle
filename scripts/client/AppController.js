@@ -338,8 +338,8 @@ export class AppController {
     const opponentName = info?.nickname || this.currentView?.opponentNickname || '';
     this.leaveSession({ notifyPeer: false });
     const message = opponentName
-      ? `Игрок «${opponentName}» вышел из сессии. Игра приостановлена.`
-      : 'Соперник вышел из сессии. Игра приостановлена.';
+      ? `Игра прервана, так как игрок «${opponentName}» вышел из сессии.`
+      : 'Игра прервана, так как противник вышел из сессии.';
     this.hudView.showNotice('Соперник вышел', message);
   }
 

@@ -296,6 +296,8 @@ export class MqttRelayTransport extends IPeerTransport {
     this._localPeerId = '';
     this._activeBrokerIndex = -1;
     this._outbox = [];
+    this._pendingPublishes = 0;
+    this._onDrain = null;
     this._closed = false;
     this._messageHandlers = [];
     this._disconnectHandlers = [];
@@ -477,7 +479,15 @@ export class MqttRelayTransport extends IPeerTransport {
     const topic = `${MQTT_TOPIC_PREFIX}${peerId}`;
     const payload = JSON.stringify({ from: this._localPeerId, msg });
     if (this.client && this.client.connected) {
-      this.client.publish(topic, payload, { qos: 1 });
+      this._pendingPublishes += 1;
+      this.client.publish(topic, payload, { qos: 1 }, () => {
+        this._pendingPublishes = Math.max(0, this._pendingPublishes - 1);
+        if (this._pendingPublishes === 0 && this._onDrain) {
+          const cb = this._onDrain;
+          this._onDrain = null;
+          cb();
+        }
+      });
       return;
     }
     if (this._outbox.length < 50) {
@@ -504,18 +514,36 @@ export class MqttRelayTransport extends IPeerTransport {
     this._messageHandlers = [];
     this._disconnectHandlers = [];
     this._reconnectHandlers = [];
-    if (this.client) {
-      const client = this.client;
-      this.client = null;
+    if (!this.client) return;
+
+    const client = this.client;
+    this.client = null;
+    if (client.options) {
+      client.options.reconnectPeriod = 0;
+    }
+
+    let ended = false;
+    const doEnd = () => {
+      if (ended) return;
+      ended = true;
+      this._onDrain = null;
+      this._pendingPublishes = 0;
       try {
-        // Плавное закрытие позволяет отправить буферизованный пакет PLAYER_LEFT перед разрывом соединения
         client.end(false);
         setTimeout(() => {
           try { client.end(true); } catch { /* ignore */ }
-        }, 500);
+        }, 300);
       } catch {
         try { client.end(true); } catch { /* ignore */ }
       }
+    };
+
+    // Ждём подтверждения (PUBACK) от брокера для отправленного PLAYER_LEFT перед закрытием сокета
+    if (this._pendingPublishes > 0) {
+      this._onDrain = () => setTimeout(doEnd, 80);
+      setTimeout(doEnd, 800);
+    } else {
+      setTimeout(doEnd, 150);
     }
   }
 }
