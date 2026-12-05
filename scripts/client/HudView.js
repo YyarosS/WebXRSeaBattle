@@ -175,6 +175,7 @@ export class HudView {
 
   renderPlacementHud({
     ready = false,
+    opponentJoined = false,
     grid = null,
     remainingShips = [],
     selfNickname = '',
@@ -183,7 +184,8 @@ export class HudView {
     onGridPointerDown = null,
   } = {}) {
     const remaining = remainingShips.length;
-    const isReady = ready && remaining === 0;
+    const locked = ready || !opponentJoined;
+    const isReady = ready && opponentJoined && remaining === 0;
     const hasSelectedShip = Boolean(selectedShipCoords && selectedShipCoords.length > 0);
 
     if (this.els.placementSelfName && selfNickname) {
@@ -194,18 +196,20 @@ export class HudView {
     }
 
     if (this.els.btnReady) {
-      this.els.btnReady.disabled = remaining > 0;
+      this.els.btnReady.disabled = !opponentJoined || remaining > 0;
       this.els.btnReady.textContent = isReady ? 'Отмена' : 'Готово';
       this.els.btnReady.classList.toggle('btn--ready-active', isReady);
     }
-    if (this.els.btnAutoPlace) this.els.btnAutoPlace.disabled = ready;
+    if (this.els.btnAutoPlace) this.els.btnAutoPlace.disabled = locked;
     if (this.els.btnRotateShip) {
-      this.els.btnRotateShip.disabled = ready || !hasSelectedShip;
+      this.els.btnRotateShip.disabled = locked || !hasSelectedShip;
     }
-    if (this.els.btnClearBoard) this.els.btnClearBoard.disabled = ready;
+    if (this.els.btnClearBoard) this.els.btnClearBoard.disabled = locked;
 
     if (this.els.placementHint) {
-      if (remaining > 0) {
+      if (!opponentJoined) {
+        this.els.placementHint.textContent = 'Ожидание подключения соперника...';
+      } else if (remaining > 0) {
         this.els.placementHint.textContent = `Перетащите корабли на поле: ${remaining}`;
       } else if (ready) {
         this.els.placementHint.textContent = 'Вы готовы — ожидание соперника...';
@@ -218,13 +222,13 @@ export class HudView {
       this._renderPlacementGrid(
         this.els.placementGrid,
         grid,
-        ready ? null : onGridPointerDown,
-        ready ? null : selectedShipCoords,
+        locked ? null : onGridPointerDown,
+        locked ? null : selectedShipCoords,
       );
     }
 
     if (this.els.placementDock) {
-      this._renderShipDock(this.els.placementDock, remainingShips, ready ? null : onDockPointerDown);
+      this._renderShipDock(this.els.placementDock, remainingShips, locked ? null : onDockPointerDown);
     }
   }
 
