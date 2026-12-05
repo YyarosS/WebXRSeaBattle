@@ -41,6 +41,7 @@ export class StateSynchronizer {
   }
 
   sendSnapshot(peerId, view) {
+    if (!peerId || !this.transport) return;
     const msg = new ProtocolMessage({
       type: MessageType.STATE_SNAPSHOT,
       sessionCode: this.sessionCode,
@@ -58,7 +59,7 @@ export class StateSynchronizer {
         local.onSummary(summary);
       }
     }
-    if (peerId) {
+    if (peerId && this.transport) {
       const msg = new ProtocolMessage({
         type: MessageType.MATCH_FINISHED,
         sessionCode: this.sessionCode,
@@ -71,7 +72,7 @@ export class StateSynchronizer {
   }
 
   sendPlayerLeft(peerId, info = {}) {
-    if (!peerId) return;
+    if (!peerId || !this.transport) return;
     const msg = new ProtocolMessage({
       type: MessageType.PLAYER_LEFT,
       sessionCode: this.sessionCode,

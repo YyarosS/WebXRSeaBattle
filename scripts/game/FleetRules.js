@@ -35,7 +35,8 @@ export class FleetRules {
     const probeBoard = new Board(this.boardSize);
 
     for (const raw of ships) {
-      const ship = raw instanceof Ship ? new Ship(raw.id, raw.size, raw.origin, raw.orientation) : Ship.fromJSON(raw);
+      if (!raw || typeof raw !== 'object') return false;
+      const ship = new Ship(raw.id, raw.size, raw.origin, raw.orientation);
       counts.set(ship.size, (counts.get(ship.size) || 0) + 1);
       if (!probeBoard.placeShip(ship, ship.origin, ship.orientation)) {
         return false;

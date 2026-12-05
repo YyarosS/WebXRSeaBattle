@@ -1,4 +1,4 @@
-import { CellState, Orientation } from '../game/enums.js';
+import { CellState, Orientation, ShotOutcome } from '../game/enums.js';
 import { ShipModelLoader } from './ShipModelLoader.js';
 
 const CELL_COLORS = {
@@ -62,8 +62,11 @@ export class BattleSceneRenderer {
     this._container = container;
 
     this.scene = new THREE.Scene();
-    const w = container.clientWidth || window.innerWidth || 800;
-    const h = container.clientHeight || window.innerHeight || 500;
+    const winW = typeof window !== 'undefined' ? window.innerWidth : 800;
+    const winH = typeof window !== 'undefined' ? window.innerHeight : 500;
+    const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
+    const w = container.clientWidth || winW || 800;
+    const h = container.clientHeight || winH || 500;
 
     this.camera = new THREE.PerspectiveCamera(46, w / h, 0.1, 100);
     this.camera.position.set(0, 4.4, 4.8);
@@ -71,7 +74,7 @@ export class BattleSceneRenderer {
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setSize(w, h);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(dpr, 2));
     if ('outputColorSpace' in this.renderer && THREE.SRGBColorSpace) {
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     }
@@ -256,8 +259,8 @@ export class BattleSceneRenderer {
         this.scene.add(this.sceneRoot);
       }
       this.sceneRoot.visible = true;
-      const w = this._container?.clientWidth || window.innerWidth;
-      const h = this._container?.clientHeight || window.innerHeight;
+      const w = this._container?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 0);
+      const h = this._container?.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 0);
       if (w && h) this.resize(w, h);
     }
   }
@@ -294,6 +297,7 @@ export class BattleSceneRenderer {
   }
 
   _isShipSunkOnGrid(ship, grid) {
+    if (!ship || !Number.isInteger(ship.size) || ship.size <= 0) return false;
     if (!Array.isArray(grid) || grid.length === 0) return false;
     for (let i = 0; i < ship.size; i += 1) {
       const x = ship.orientation === Orientation.HORIZONTAL ? ship.origin.x + i : ship.origin.x;
@@ -413,11 +417,12 @@ export class BattleSceneRenderer {
 
   playShotEffect(result, view = this._lastView) {
     const THREE = this.THREE;
-    if (!THREE || !result || !result.coord || !this._effectsGroup) return;
+    if (!THREE || !result || !result.coord || result.outcome === ShotOutcome.INVALID || !this._effectsGroup) return;
 
-    // Если промах — ход уже перешёл к другому игроку; если попадание/потопление — ход остался у стрелявшего
     const isMyTurnNow = view ? view.currentTurnPlayerId === view.selfPlayerId : true;
-    const shooterIsSelf = result.outcome === 'MISS' ? !isMyTurnNow : isMyTurnNow;
+    const shooterIsSelf = result.shooterId && view?.selfPlayerId
+      ? result.shooterId === view.selfPlayerId
+      : (result.outcome === ShotOutcome.MISS ? !isMyTurnNow : isMyTurnNow);
     const fromZ = shooterIsSelf ? this._ownTargetZ : this._enemyTargetZ;
     const toZ = shooterIsSelf ? this._enemyTargetZ : this._ownTargetZ;
 
@@ -504,6 +509,15 @@ export class BattleSceneRenderer {
       this.renderer.dispose();
       this.renderer = null;
     }
+    this._ownCells = [];
+    this._enemyCells = [];
+    this._animatedShips = [];
+    this._animatedFires = [];
+    this._projectiles = [];
+    this._lastView = null;
+    this.scene = null;
+    this.camera = null;
+    this.sceneRoot = null;
     this._layoutInitialized = false;
     this._externalRenderActive = false;
     this._externalCamera = null;

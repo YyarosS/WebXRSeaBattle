@@ -28,15 +28,21 @@ export class TrackingBoard {
     } else if (result.outcome === ShotOutcome.HIT) {
       this.grid[c.y][c.x].setState(CellState.HIT);
     } else if (result.outcome === ShotOutcome.SUNK) {
-      for (const sc of result.sunkShipCells) {
-        const p = Coordinate.from(sc);
-        if (p.isValid(this.size)) this.grid[p.y][p.x].setState(CellState.SUNK);
+      const sunkCells = Array.isArray(result.sunkShipCells) && result.sunkShipCells.length > 0
+        ? result.sunkShipCells.map(Coordinate.from).filter((p) => p.isValid(this.size))
+        : [c];
+      const alreadySunk = sunkCells.every((p) => this.grid[p.y][p.x].state === CellState.SUNK);
+      for (const p of sunkCells) {
+        this.grid[p.y][p.x].setState(CellState.SUNK);
       }
+      this.grid[c.y][c.x].setState(CellState.SUNK);
       this.markHalo(result.haloCells);
-      this.sunkShipsCount += 1;
-      const len = result.sunkShipCells.length;
-      if (this.remainingOpponentShips.has(len)) {
-        this.remainingOpponentShips.set(len, Math.max(0, this.remainingOpponentShips.get(len) - 1));
+      if (!alreadySunk) {
+        this.sunkShipsCount += 1;
+        const len = sunkCells.length;
+        if (this.remainingOpponentShips.has(len)) {
+          this.remainingOpponentShips.set(len, Math.max(0, this.remainingOpponentShips.get(len) - 1));
+        }
       }
     }
   }

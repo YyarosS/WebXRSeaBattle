@@ -143,9 +143,13 @@ export class AppController {
     els.inputImportHistory?.addEventListener('change', async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
-      const records = await this.historyRepo.importJsonFile(file);
-      this.hudView.renderHistory(records);
-      await this._refreshHistoryVisibility();
+      try {
+        const records = await this.historyRepo.importJsonFile(file);
+        this.hudView.renderHistory(records);
+        await this._refreshHistoryVisibility();
+      } catch (err) {
+        this.hudView.showNotice('Ошибка импорта', err?.message || 'Не удалось прочитать файл истории.');
+      }
     });
 
     els.btnAutoPlace?.addEventListener('click', () => {
@@ -386,7 +390,7 @@ export class AppController {
       this.sessionClient = new PeerSessionClient(transport, this.historyRepo);
       this._attachClientCallbacks();
 
-      this._sessionCode = code.toUpperCase();
+      this._sessionCode = String(code || '').trim().toUpperCase();
       await this.sessionClient.connect(this._sessionCode, nickname);
       this._sessionCode = this.sessionClient.sessionCode || this._sessionCode;
       this.hudView.renderLobby(this._sessionCode, {
@@ -476,6 +480,9 @@ export class AppController {
   _startShipDrag(e, { source, size, orientation, originalShip = null }) {
     if (this.currentView?.selfReady) return;
     if (e.button !== undefined && e.button !== 0) return;
+    if (this._dragState) {
+      this._cancelShipDrag();
+    }
     e.preventDefault();
 
     const ghost = document.createElement('div');
@@ -566,6 +573,15 @@ export class AppController {
     this._updateDragPreview(e.clientX, e.clientY);
   }
 
+  _nextUniqueShipId() {
+    let candidate = '';
+    do {
+      this._shipCounter += 1;
+      candidate = `ship-${this._shipCounter}`;
+    } while (this._draftBoard.ships.some((s) => s.id === candidate));
+    return candidate;
+  }
+
   _onShipDragEnd(e) {
     if (!this._dragState || e.pointerId !== this._dragState.pointerId) return;
     const state = this._dragState;
@@ -588,8 +604,7 @@ export class AppController {
     const cell = this._getGridCellAtPoint(e.clientX, e.clientY);
     if (cell) {
       const origin = new Coordinate(cell.x, cell.y);
-      this._shipCounter += 1;
-      const shipId = state.originalShip ? state.originalShip.id : `ship-${this._shipCounter}`;
+      const shipId = state.originalShip ? state.originalShip.id : this._nextUniqueShipId();
       const placed = new Ship(shipId, state.size, origin, state.orientation);
       if (this._draftBoard.placeShip(placed, origin, state.orientation)) {
         this._selectedShipId = placed.id;
@@ -645,6 +660,8 @@ export class AppController {
 
   _handleBoardShipPointerDown(e, x, y) {
     if (this.currentView?.selfReady) return;
+    if (e.button !== undefined && e.button !== 0) return;
+    if (this._dragState) return;
     const cell = this._draftBoard.getCell(new Coordinate(x, y));
     if (!cell?.shipId) return;
     const ship = this._draftBoard.ships.find((s) => s.id === cell.shipId);
@@ -759,6 +776,7 @@ export class AppController {
   }
 
   async _onStateUpdate(view) {
+    const prevPhase = this.currentView?.phase;
     this.currentView = view;
     const code = this._sessionCode || this.sessionClient?.sessionCode || '';
     this.hudView.renderLobby(code, {
@@ -768,12 +786,18 @@ export class AppController {
     }, this._getNickname());
 
     if (view.phase === GamePhase.PLACEMENT) {
+      if (prevPhase && prevPhase !== GamePhase.PLACEMENT) {
+        this._draftBoard.clear();
+        this._selectedShipId = null;
+        this.hudView.hideMatchSummary();
+      }
       this.hudView.setScreen('placement');
       this._renderDraftPlacement();
     } else if (view.phase === GamePhase.BATTLE || view.phase === GamePhase.FINISHED) {
       this.hudView.setScreen('game');
       this.hudView.renderBattleHud(view, this._getNickname());
       await this._ensureSceneReady();
+      if (this.currentView !== view) return;
       this.sceneRenderer.renderState(view);
       if (view.lastShotResult) {
         this.sceneRenderer.playShotEffect(view.lastShotResult, view);
@@ -820,6 +844,7 @@ export class AppController {
   }
 
   leaveSession({ notifyPeer = true } = {}) {
+    this._cleanupDragVisuals();
     this.arController.activeStrategy?.stop();
     this.arController.activeStrategy = null;
     this.sceneRenderer.dispose();

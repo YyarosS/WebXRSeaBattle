@@ -1,11 +1,13 @@
 export class Coordinate {
   constructor(x, y) {
-    this.x = Number(x);
-    this.y = Number(y);
+    this.x = x === null || x === '' || typeof x === 'boolean' ? NaN : Number(x);
+    this.y = y === null || y === '' || typeof y === 'boolean' ? NaN : Number(y);
   }
 
   static from(raw) {
-    return raw instanceof Coordinate ? raw : new Coordinate(raw.x, raw.y);
+    if (raw instanceof Coordinate) return raw;
+    if (!raw || typeof raw !== 'object') return new Coordinate(NaN, NaN);
+    return new Coordinate(raw.x, raw.y);
   }
 
   isValid(boardSize = 10) {

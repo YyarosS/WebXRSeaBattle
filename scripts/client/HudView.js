@@ -1,4 +1,4 @@
-import { CellState } from '../game/enums.js';
+import { CellState, GamePhase } from '../game/enums.js';
 import { BattleOutcome } from '../server/enums.js';
 import { ArMode } from './ArTracking.js';
 
@@ -7,6 +7,15 @@ const OUTCOME_LABELS = {
   [BattleOutcome.LOSS]: 'Поражение',
   [BattleOutcome.DRAW]: 'Ничья',
 };
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 export class HudView {
   constructor(doc = document) {
@@ -105,14 +114,16 @@ export class HudView {
     this.els.btnOpenHistory?.classList.toggle('hidden', !visible);
   }
 
-  openShareModal(code, inviteUrl, shareText) {
+  openShareModal(code, inviteUrl = '', shareText = '') {
     if (!this.els.shareModal) return;
     if (this.els.shareModalCode) {
       this.els.shareModalCode.textContent = code || '------';
     }
-    const encodedUrl = encodeURIComponent(inviteUrl);
-    const encodedText = encodeURIComponent(shareText);
-    const encodedCombined = encodeURIComponent(`${shareText}\n${inviteUrl}`);
+    const safeUrl = String(inviteUrl || '');
+    const safeText = String(shareText || '');
+    const encodedUrl = encodeURIComponent(safeUrl);
+    const encodedText = encodeURIComponent(safeText);
+    const encodedCombined = encodeURIComponent(`${safeText}\n${safeUrl}`);
 
     if (this.els.shareLinkTelegram) {
       this.els.shareLinkTelegram.href = `https://t.me/share/url?url=${encodedUrl}&text=${encodedText}`;
@@ -149,7 +160,8 @@ export class HudView {
     this.els.noticeModal?.classList.add('hidden');
   }
 
-  renderLobby(code, oppStatus, selfNickname = '') {
+  renderLobby(code, oppStatus = {}, selfNickname = '') {
+    const status = oppStatus || {};
     if (this.els.sessionCodeValue) {
       this.els.sessionCodeValue.textContent = code || '------';
     }
@@ -158,18 +170,18 @@ export class HudView {
     }
     if (!this.els.opponentCard || !this.els.opponentStatus) return;
 
-    if (!oppStatus.joined) {
+    if (!status.joined) {
       this.els.opponentCard.dataset.state = 'empty';
       this.els.opponentCard.dataset.active = 'false';
       this.els.opponentStatus.textContent = 'Ожидание соперника...';
-    } else if (!oppStatus.ready) {
+    } else if (!status.ready) {
       this.els.opponentCard.dataset.state = 'joined';
       this.els.opponentCard.dataset.active = 'false';
-      this.els.opponentStatus.textContent = `${oppStatus.nickname || 'Соперник'} (расставляет флот)`;
+      this.els.opponentStatus.textContent = `${status.nickname || 'Соперник'} (расставляет флот)`;
     } else {
       this.els.opponentCard.dataset.state = 'ready';
       this.els.opponentCard.dataset.active = 'true';
-      this.els.opponentStatus.textContent = `${oppStatus.nickname || 'Соперник'} готов`;
+      this.els.opponentStatus.textContent = `${status.nickname || 'Соперник'} готов`;
     }
   }
 
@@ -309,7 +321,9 @@ export class HudView {
 
   renderBattleHud(view, selfNickname = 'Капитан') {
     if (!view) return;
-    const isMyTurn = view.currentTurnPlayerId === view.selfPlayerId;
+    const isBattle = view.phase === GamePhase.BATTLE;
+    const isMyTurn = isBattle && view.currentTurnPlayerId === view.selfPlayerId;
+    const isOppTurn = isBattle && !isMyTurn && Boolean(view.currentTurnPlayerId);
     if (this.els.playerNameSelf) {
       this.els.playerNameSelf.textContent = selfNickname || 'Капитан';
     }
@@ -320,7 +334,7 @@ export class HudView {
       this.els.playerCardSelf.dataset.active = isMyTurn ? 'true' : 'false';
     }
     if (this.els.playerCardOpponent) {
-      this.els.playerCardOpponent.dataset.active = isMyTurn ? 'false' : 'true';
+      this.els.playerCardOpponent.dataset.active = isOppTurn ? 'true' : 'false';
     }
   }
 
@@ -350,14 +364,18 @@ export class HudView {
   renderMatchSummary(summary) {
     if (!this.els.summaryModal || !summary) return;
     const label = OUTCOME_LABELS[summary.outcome] || summary.outcome;
-    this.els.summaryTitle.textContent = label;
+    if (this.els.summaryTitle) {
+      this.els.summaryTitle.textContent = label;
+    }
     const stats = summary.localStats || {};
-    this.els.summaryDetails.innerHTML = `
-      <p>Соперник: <strong>${summary.opponentNickname}</strong></p>
-      <p>Время боя: <strong>${summary.startedAt} – ${summary.finishedAt}</strong> (${summary.durationSec} с)</p>
-      <p>Выстрелы: <strong>${stats.totalShots ?? 0}</strong>, попадания: <strong>${stats.hits ?? 0}</strong></p>
-      <p>Точность: <strong>${stats.accuracyPercent ?? 0}%</strong></p>
+    if (this.els.summaryDetails) {
+      this.els.summaryDetails.innerHTML = `
+      <p>Соперник: <strong>${escapeHtml(summary.opponentNickname)}</strong></p>
+      <p>Время боя: <strong>${escapeHtml(summary.startedAt)} – ${escapeHtml(summary.finishedAt)}</strong> (${escapeHtml(summary.durationSec)} с)</p>
+      <p>Выстрелы: <strong>${escapeHtml(stats.totalShots ?? 0)}</strong>, попадания: <strong>${escapeHtml(stats.hits ?? 0)}</strong></p>
+      <p>Точность: <strong>${escapeHtml(stats.accuracyPercent ?? 0)}%</strong></p>
     `;
+    }
     this.els.summaryModal.classList.remove('hidden');
   }
 
@@ -373,12 +391,12 @@ export class HudView {
       this.els.historyTableBody.innerHTML = records
         .map((r) => `
           <tr>
-            <td>${r.opponentNickname}</td>
-            <td>${OUTCOME_LABELS[r.result] || r.result}</td>
-            <td>${r.battleDate}</td>
-            <td>${r.startedAt}</td>
-            <td>${r.finishedAt}</td>
-            <td>${r.accuracyPercent ?? 0}%</td>
+            <td>${escapeHtml(r.opponentNickname)}</td>
+            <td>${escapeHtml(OUTCOME_LABELS[r.result] || r.result)}</td>
+            <td>${escapeHtml(r.battleDate)}</td>
+            <td>${escapeHtml(r.startedAt)}</td>
+            <td>${escapeHtml(r.finishedAt)}</td>
+            <td>${escapeHtml(r.accuracyPercent ?? 0)}%</td>
           </tr>
         `)
         .join('');

@@ -18,13 +18,14 @@ export class GameEngine {
   }
 
   registerPlayer(id, nick, role = PlayerRole.HOST) {
-    const player = new Player(id, nick, role, this.rules.boardSize);
+    const player = new Player(id, nick, role, this.rules.boardSize, this.rules.fleetComposition);
     this.players.set(id, player);
     return player;
   }
 
   startPlacement() {
     this.phase = GamePhase.PLACEMENT;
+    this.currentTurnPlayerId = '';
     this.winnerId = null;
     this.turnHistory = [];
     this.startedAt = null;
@@ -36,9 +37,10 @@ export class GameEngine {
     if (!player || this.phase !== GamePhase.PLACEMENT) return false;
     if (!this.rules.validateFleet(ships)) return false;
 
+    player.isReady = false;
     player.ownBoard.clear();
     for (const raw of ships) {
-      const ship = raw instanceof Ship ? new Ship(raw.id, raw.size, raw.origin, raw.orientation) : Ship.fromJSON(raw);
+      const ship = new Ship(raw.id, raw.size, raw.origin, raw.orientation);
       player.ownBoard.placeShip(ship, ship.origin, ship.orientation);
     }
     return true;
@@ -64,7 +66,9 @@ export class GameEngine {
 
   startBattle(firstTurnId) {
     this.phase = GamePhase.BATTLE;
-    this.currentTurnPlayerId = firstTurnId;
+    this.currentTurnPlayerId = this.players.has(firstTurnId)
+      ? firstTurnId
+      : (this.players.keys().next().value || '');
     this.winnerId = null;
     this.startedAt = new Date();
     this.finishedAt = null;
@@ -102,6 +106,10 @@ export class GameEngine {
     const target = this.getOpponent(shooterId);
     const result = target.receiveShot(c);
     result.shooterId = shooterId;
+    if (result.outcome === ShotOutcome.INVALID) {
+      result.nextTurnPlayerId = this.currentTurnPlayerId;
+      return result;
+    }
 
     shooter.recordShotResult(result);
 
@@ -109,6 +117,7 @@ export class GameEngine {
     if (winner) {
       result.isGameOver = true;
       result.nextTurnPlayerId = '';
+      this.currentTurnPlayerId = '';
       this.winnerId = winner;
       this.phase = GamePhase.FINISHED;
       this.finishedAt = new Date();

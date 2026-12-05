@@ -90,12 +90,16 @@ export class PeerJsTransport extends IPeerTransport {
       this._messageHandlers.forEach((cb) => cb(conn.peer, data));
     });
     conn.on('close', () => {
+      if (this.connections.get(conn.peer) !== conn) return;
       this.connections.delete(conn.peer);
       this._pendingQueues.delete(conn.peer);
       this._disconnectHandlers.forEach((cb) => cb(conn.peer));
     });
     conn.on('error', () => {
+      if (this.connections.get(conn.peer) !== conn) return;
       this.connections.delete(conn.peer);
+      this._pendingQueues.delete(conn.peer);
+      this._disconnectHandlers.forEach((cb) => cb(conn.peer));
     });
   }
 
@@ -269,6 +273,8 @@ export class BroadcastChannelTransport extends IPeerTransport {
   }
 
   close() {
+    this._messageHandlers = [];
+    this._disconnectHandlers = [];
     if (this.channel) {
       this.channel.close();
       this.channel = null;
@@ -330,6 +336,18 @@ export class MqttRelayTransport extends IPeerTransport {
         done(reject, new Error(`Таймаут брокера ${brokerUrl}`));
       }, timeoutMs);
 
+      client.on('message', (_topic, payloadBuf) => {
+        if (client.__closed || (this.client && this.client !== client)) return;
+        try {
+          const text = typeof payloadBuf === 'string' ? payloadBuf : payloadBuf.toString();
+          const envelope = JSON.parse(text);
+          if (!envelope || envelope.from === this._localPeerId) return;
+          this._messageHandlers.forEach((cb) => cb(envelope.from, envelope.msg));
+        } catch {
+          // Игнорируем некорректные пакеты
+        }
+      });
+
       client.on('connect', () => {
         const inboxTopic = `${MQTT_TOPIC_PREFIX}${localPeerId}`;
         client.subscribe(inboxTopic, { qos: 1 }, (err) => {
@@ -368,17 +386,6 @@ export class MqttRelayTransport extends IPeerTransport {
         `Не удалось подключиться к сетевому серверу (${lastErr?.message || 'нет ответа'}). Проверьте интернет или включите «Локальный режим».`,
       );
     }
-
-    this.client.on('message', (_topic, payloadBuf) => {
-      try {
-        const text = typeof payloadBuf === 'string' ? payloadBuf : payloadBuf.toString();
-        const envelope = JSON.parse(text);
-        if (!envelope || envelope.from === this._localPeerId) return;
-        this._messageHandlers.forEach((cb) => cb(envelope.from, envelope.msg));
-      } catch {
-        // Игнорируем некорректные пакеты
-      }
-    });
   }
 
   async host(peerId) {
@@ -411,6 +418,7 @@ export class MqttRelayTransport extends IPeerTransport {
     this._disconnectHandlers = [];
     if (this.client) {
       const client = this.client;
+      client.__closed = true;
       this.client = null;
       try {
         // Плавное закрытие позволяет отправить буферизованный пакет PLAYER_LEFT перед разрывом соединения
