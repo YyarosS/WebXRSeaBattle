@@ -372,10 +372,12 @@ describe('ShipModelLoader', () => {
     const enemyShip = loader.createShipMesh(new Ship('s3', 2, { x: 0, y: 0 }, Orientation.HORIZONTAL), 0.22, { isEnemy: true });
     let ownTint = null;
     let enemyTint = null;
+    let uiBaseTint = null;
     let hasCamoHook = false;
     ownShip.traverse((n) => {
       if (n.isMesh && n.material?.userData?.camoMaskTint) {
         ownTint = n.material.userData.playerTintHex;
+        uiBaseTint = n.material.userData.uiBaseTintHex;
         hasCamoHook = typeof n.material.onBeforeCompile === 'function';
       }
     });
@@ -386,6 +388,7 @@ describe('ShipModelLoader', () => {
     });
     assert.equal(ownTint, 0x65ddd6);
     assert.equal(enemyTint, 0xff7043);
+    assert.equal(uiBaseTint, 0x463b78);
     assert.equal(hasCamoHook, true);
   });
 });
