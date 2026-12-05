@@ -43,6 +43,11 @@ export class AppController {
     this._arInitialized = false;
     this._arInitPromise = null;
     this._resizeBound = false;
+    this._connecting = false;
+    this._activePointers = new Map();
+    this._dragStart = null;
+    this._totalDragDist = 0;
+    this._lastPinchDist = null;
   }
 
   async init() {
@@ -137,9 +142,17 @@ export class AppController {
       this.joinAsGuest(code, this._getNickname()).catch((err) => this.hudView.showError(err.message));
     });
 
-    els.btnOpenHistory?.addEventListener('click', () => this.openHistoryScreen());
+    els.btnOpenHistory?.addEventListener('click', () => {
+      this.openHistoryScreen().catch((err) => {
+        this.hudView.showNotice('Ошибка истории', err?.message || 'Не удалось загрузить историю боёв.');
+      });
+    });
     els.btnCloseHistory?.addEventListener('click', () => this.hudView.hideHistory());
-    els.btnExportHistory?.addEventListener('click', () => this.historyRepo.exportJsonFile());
+    els.btnExportHistory?.addEventListener('click', () => {
+      this.historyRepo.exportJsonFile().catch((err) => {
+        this.hudView.showNotice('Ошибка экспорта', err?.message || 'Не удалось сохранить файл истории.');
+      });
+    });
     els.inputImportHistory?.addEventListener('change', async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
@@ -149,6 +162,8 @@ export class AppController {
         await this._refreshHistoryVisibility();
       } catch (err) {
         this.hudView.showNotice('Ошибка импорта', err?.message || 'Не удалось прочитать файл истории.');
+      } finally {
+        e.target.value = '';
       }
     });
 
@@ -253,50 +268,51 @@ export class AppController {
     els.btnGameExit?.addEventListener('click', () => this.leaveSession());
     els.btnSummaryMenu?.addEventListener('click', () => this.leaveSession());
     els.btnRematch?.addEventListener('click', () => {
-      this.hudView.hideMatchSummary();
+      if (els.btnRematch) {
+        els.btnRematch.disabled = true;
+        els.btnRematch.textContent = 'Ожидание соперника...';
+      }
       this._draftBoard.clear();
       this._selectedShipId = null;
       this.sessionClient?.requestRematch();
     });
 
     // Разделяем вращение сцены (drag), щипок двумя пальцами (pinch-to-zoom) и прицельный выстрел (tap/click)
-    const activePointers = new Map();
-    let dragStart = null;
-    let totalDragDist = 0;
-    let lastPinchDist = null;
-
     els.arCanvasContainer?.addEventListener('pointerdown', (e) => {
-      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (activePointers.size === 1) {
-        dragStart = { x: e.clientX, y: e.clientY };
-        totalDragDist = 0;
-        lastPinchDist = null;
-      } else if (activePointers.size === 2) {
-        dragStart = null;
-        totalDragDist = 999; // при щипке не стреляем
-        const pts = [...activePointers.values()];
-        lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      try {
+        els.arCanvasContainer.setPointerCapture?.(e.pointerId);
+      } catch { /* ignore */ }
+      this._activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this._activePointers.size === 1) {
+        this._dragStart = { x: e.clientX, y: e.clientY };
+        this._totalDragDist = 0;
+        this._lastPinchDist = null;
+      } else if (this._activePointers.size === 2) {
+        this._dragStart = null;
+        this._totalDragDist = 999; // при щипке не стреляем
+        const pts = [...this._activePointers.values()];
+        this._lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
       }
     });
     els.arCanvasContainer?.addEventListener('pointermove', (e) => {
-      if (activePointers.has(e.pointerId)) {
-        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this._activePointers.has(e.pointerId)) {
+        this._activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       }
-      if (activePointers.size === 2) {
-        const pts = [...activePointers.values()];
+      if (this._activePointers.size === 2) {
+        const pts = [...this._activePointers.values()];
         const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-        if (lastPinchDist !== null) {
-          const delta = (dist - lastPinchDist) * 0.004;
+        if (this._lastPinchDist !== null) {
+          const delta = (dist - this._lastPinchDist) * 0.004;
           syncScaleUi(this.arController.adjustScale(delta));
         }
-        lastPinchDist = dist;
+        this._lastPinchDist = dist;
         return;
       }
-      if (dragStart) {
-        const dx = e.clientX - dragStart.x;
-        const dy = e.clientY - dragStart.y;
-        totalDragDist += Math.hypot(dx, dy);
-        dragStart = { x: e.clientX, y: e.clientY };
+      if (this._dragStart) {
+        const dx = e.clientX - this._dragStart.x;
+        const dy = e.clientY - this._dragStart.y;
+        this._totalDragDist += Math.hypot(dx, dy);
+        this._dragStart = { x: e.clientX, y: e.clientY };
         if (this.arController.getMode() === ArMode.PSEUDO_AR) {
           this.arController.pseudoTracker.handleGesture(dx, dy, 0);
         }
@@ -304,21 +320,21 @@ export class AppController {
       }
       this._handleBoardHover(e.clientX, e.clientY);
     });
-    const finishPointer = (e) => {
-      const wasTap = activePointers.size === 1 && dragStart && totalDragDist < 8;
-      activePointers.delete(e.pointerId);
-      if (activePointers.size < 2) lastPinchDist = null;
-      if (activePointers.size === 0) dragStart = null;
+    const finishPointer = (e, allowTap = true) => {
+      if (!this._activePointers.has(e.pointerId)) return;
+      const wasTap = allowTap && this._activePointers.size === 1 && this._dragStart && this._totalDragDist < 8;
+      this._activePointers.delete(e.pointerId);
+      if (this._activePointers.size < 2) this._lastPinchDist = null;
+      if (this._activePointers.size === 0) this._dragStart = null;
       if (wasTap) {
         this.handleBoardTap(e.clientX, e.clientY);
       }
     };
-    els.arCanvasContainer?.addEventListener('pointerup', finishPointer);
-    els.arCanvasContainer?.addEventListener('pointercancel', (e) => {
-      activePointers.delete(e.pointerId);
-      if (activePointers.size === 0) dragStart = null;
-      lastPinchDist = null;
-    });
+    els.arCanvasContainer?.addEventListener('pointerup', (e) => finishPointer(e, true));
+    els.arCanvasContainer?.addEventListener('pointercancel', (e) => finishPointer(e, false));
+    window.addEventListener('pointerup', (e) => finishPointer(e, false));
+    window.addEventListener('pointercancel', (e) => finishPointer(e, false));
+    window.addEventListener('blur', () => this._resetCanvasPointers());
     els.arCanvasContainer?.addEventListener('pointerleave', () => {
       this.sceneRenderer.setHoverCell(null);
     });
@@ -347,6 +363,13 @@ export class AppController {
     this.hudView.showNotice('Соперник вышел', message);
   }
 
+  _resetCanvasPointers() {
+    this._activePointers.clear();
+    this._dragStart = null;
+    this._totalDragDist = 0;
+    this._lastPinchDist = null;
+  }
+
   _setMenuBusy(busy, statusText = '') {
     const { btnCreateRoom, btnJoinBattle } = this.hudView.els;
     if (btnCreateRoom) btnCreateRoom.disabled = busy;
@@ -355,6 +378,8 @@ export class AppController {
   }
 
   async startAsHost(nickname) {
+    if (this._connecting) return;
+    this._connecting = true;
     this._setMenuBusy(true, 'Создание комнаты...');
     try {
       const transport = this._createTransport();
@@ -375,12 +400,17 @@ export class AppController {
       this._renderDraftPlacement();
       this._setMenuBusy(false, '');
     } catch (err) {
+      this.sessionClient?.disconnect({ notifyPeer: false });
       this.sessionClient = null;
       this._setMenuBusy(false, err?.message || 'Не удалось создать комнату.');
+    } finally {
+      this._connecting = false;
     }
   }
 
   async joinAsGuest(code, nickname) {
+    if (this._connecting) return;
+    this._connecting = true;
     this._setMenuBusy(true, `Подключение к комнате ${code}...`);
     try {
       const transport = this._createTransport();
@@ -395,14 +425,19 @@ export class AppController {
         ready: Boolean(this.currentView?.opponentReady),
         nickname: this.currentView?.opponentNickname || '',
       }, this._getNickname());
-      this._draftBoard.clear();
-      this._selectedShipId = null;
-      this.hudView.setScreen('placement');
-      this._renderDraftPlacement();
+      if (!this.currentView || this.currentView.phase === GamePhase.PLACEMENT) {
+        this._draftBoard.clear();
+        this._selectedShipId = null;
+        this.hudView.setScreen('placement');
+        this._renderDraftPlacement();
+      }
       this._setMenuBusy(false, '');
     } catch (err) {
+      this.sessionClient?.disconnect({ notifyPeer: false });
       this.sessionClient = null;
       this._setMenuBusy(false, err?.message || 'Не удалось подключиться к комнате.');
+    } finally {
+      this._connecting = false;
     }
   }
 
@@ -475,7 +510,7 @@ export class AppController {
     return Boolean(this.currentView?.opponentJoined) && !this.currentView?.selfReady;
   }
 
-  _startShipDrag(e, { source, size, orientation, originalShip = null }) {
+  _startShipDrag(e, { source, size, orientation, grabOffset = 0, originalShip = null }) {
     if (!this._canEditPlacement()) return;
     if (e.button !== undefined && e.button !== 0) return;
     if (this._dragState) {
@@ -497,6 +532,7 @@ export class AppController {
       source,
       size,
       orientation,
+      grabOffset,
       originalShip,
       startX: e.clientX,
       startY: e.clientY,
@@ -545,6 +581,13 @@ export class AppController {
     return { x, y };
   }
 
+  _computeDragOrigin(cell, state) {
+    const offset = state.grabOffset || 0;
+    const ox = state.orientation === Orientation.HORIZONTAL ? cell.x - offset : cell.x;
+    const oy = state.orientation === Orientation.VERTICAL ? cell.y - offset : cell.y;
+    return new Coordinate(ox, oy);
+  }
+
   _updateDragPreview(clientX, clientY) {
     if (!this._dragState) return;
     const cell = this._getGridCellAtPoint(clientX, clientY);
@@ -553,7 +596,7 @@ export class AppController {
       return;
     }
     const { size, orientation } = this._dragState;
-    const origin = new Coordinate(cell.x, cell.y);
+    const origin = this._computeDragOrigin(cell, this._dragState);
     const probe = new Ship('__preview__', size, origin, orientation);
     const valid = this._draftBoard.canPlaceShip(size, origin, orientation);
     this.hudView.highlightPlacementPreview(probe.getOccupiedCells(), valid);
@@ -601,7 +644,7 @@ export class AppController {
 
     const cell = this._getGridCellAtPoint(e.clientX, e.clientY);
     if (cell) {
-      const origin = new Coordinate(cell.x, cell.y);
+      const origin = this._computeDragOrigin(cell, state);
       const shipId = state.originalShip ? state.originalShip.id : this._nextUniqueShipId();
       const placed = new Ship(shipId, state.size, origin, state.orientation);
       if (this._draftBoard.placeShip(placed, origin, state.orientation)) {
@@ -662,6 +705,9 @@ export class AppController {
     const ship = this._draftBoard.ships.find((s) => s.id === cell.shipId);
     if (!ship) return;
 
+    const grabOffset = ship.orientation === Orientation.HORIZONTAL
+      ? x - ship.origin.x
+      : y - ship.origin.y;
     const snapshot = {
       id: ship.id,
       size: ship.size,
@@ -674,6 +720,7 @@ export class AppController {
       source: 'board',
       size: snapshot.size,
       orientation: snapshot.orientation,
+      grabOffset,
       originalShip: snapshot,
     });
   }
@@ -698,7 +745,8 @@ export class AppController {
         this._startShipDrag(e, {
           source: 'dock',
           size,
-          orientation: Orientation.HORIZONTAL,
+          orientation: this._placementOrientation,
+          grabOffset: 0,
         }),
       onGridPointerDown: (e, x, y) => this._handleBoardShipPointerDown(e, x, y),
     });
@@ -783,12 +831,22 @@ export class AppController {
 
     if (view.phase === GamePhase.PLACEMENT) {
       if (prevPhase && prevPhase !== GamePhase.PLACEMENT) {
+        this._resetCanvasPointers();
+        this.arController.stop();
+        this.sceneRenderer.dispose();
+        this.hudView.resetArAlertState();
+        this._sceneInitialized = false;
+        this._sceneInitPromise = null;
+        this._arInitialized = false;
+        this._arInitPromise = null;
         this._draftBoard.clear();
         this._selectedShipId = null;
         this.hudView.hideMatchSummary();
       }
       this.hudView.setScreen('placement');
-      this._renderDraftPlacement();
+      if (!this._dragState) {
+        this._renderDraftPlacement();
+      }
     } else if (view.phase === GamePhase.BATTLE || view.phase === GamePhase.FINISHED) {
       this.hudView.setScreen('game');
       this.hudView.renderBattleHud(view, this._getNickname());
@@ -798,7 +856,9 @@ export class AppController {
       if (view.lastShotResult) {
         this.sceneRenderer.playShotEffect(view.lastShotResult, view);
       }
-      this._startArTrackingInBackground();
+      if (view.phase === GamePhase.BATTLE) {
+        this._startArTrackingInBackground();
+      }
     }
   }
 
@@ -832,14 +892,12 @@ export class AppController {
 
     await this._ensureSceneReady();
 
-    if (!this.arController._video || !this.arController._ctx?.THREE) {
-      this.arController._video = this.hudView.els.arVideo;
-      this.arController._root = this.sceneRenderer.getSceneRoot();
-      this.arController._ctx = {
-        THREE: this.THREE,
-        sceneRenderer: this.sceneRenderer,
-      };
-    }
+    this.arController._video = this.hudView.els.arVideo;
+    this.arController._root = this.sceneRenderer.getSceneRoot();
+    this.arController._ctx = {
+      THREE: this.THREE,
+      sceneRenderer: this.sceneRenderer,
+    };
 
     const target = this.arController.getMode() === ArMode.SURFACE_AR
       ? ArMode.PSEUDO_AR
@@ -860,8 +918,8 @@ export class AppController {
 
   leaveSession({ notifyPeer = true } = {}) {
     this._cleanupDragVisuals();
-    this.arController.activeStrategy?.stop();
-    this.arController.activeStrategy = null;
+    this._resetCanvasPointers();
+    this.arController.stop();
     this.sceneRenderer.dispose();
     this.hudView.resetArAlertState();
     this._sceneInitialized = false;

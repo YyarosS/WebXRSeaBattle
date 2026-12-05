@@ -18,6 +18,11 @@ export class GameEngine {
   }
 
   registerPlayer(id, nick, role = PlayerRole.HOST) {
+    if (typeof id !== 'string' || id.trim().length === 0) return null;
+    if (this.phase === GamePhase.BATTLE || this.phase === GamePhase.FINISHED) return null;
+    if (this.players.has(id)) return this.players.get(id);
+    if (this.players.size >= 2) return null;
+
     const player = new Player(id, nick, role, this.rules.boardSize, this.rules.fleetComposition);
     this.players.set(id, player);
     return player;
@@ -30,6 +35,9 @@ export class GameEngine {
     this.turnHistory = [];
     this.startedAt = null;
     this.finishedAt = null;
+    for (const player of this.players.values()) {
+      player.isReady = false;
+    }
   }
 
   submitFleet(playerId, ships) {
@@ -66,13 +74,16 @@ export class GameEngine {
   }
 
   startBattle(firstTurnId) {
+    if (this.players.size < 2) return false;
     this.phase = GamePhase.BATTLE;
     this.currentTurnPlayerId = this.players.has(firstTurnId)
       ? firstTurnId
       : (this.players.keys().next().value || '');
     this.winnerId = null;
+    this.turnHistory = [];
     this.startedAt = new Date();
     this.finishedAt = null;
+    return true;
   }
 
   getOpponent(playerId) {

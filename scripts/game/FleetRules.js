@@ -36,8 +36,11 @@ export class FleetRules {
 
     for (const raw of ships) {
       if (!raw || typeof raw !== 'object') return false;
+      if (typeof raw.id !== 'string' || raw.id.trim().length === 0) return false;
       const ship = new Ship(raw.id, raw.size, raw.origin, raw.orientation);
+      if (!this.fleetComposition.has(ship.size)) return false;
       counts.set(ship.size, (counts.get(ship.size) || 0) + 1);
+      if (counts.get(ship.size) > this.fleetComposition.get(ship.size)) return false;
       if (!probeBoard.placeShip(ship, ship.origin, ship.orientation)) {
         return false;
       }
@@ -55,6 +58,8 @@ export class FleetRules {
       for (let i = 0; i < count; i += 1) sizes.push(size);
     }
 
+    const boardSize = board.size || this.boardSize;
+
     for (let attempt = 0; attempt < 100; attempt += 1) {
       board.clear();
       let placedAll = true;
@@ -64,8 +69,8 @@ export class FleetRules {
         let placed = false;
         for (let tries = 0; tries < 200; tries += 1) {
           const dir = Math.random() < 0.5 ? Orientation.HORIZONTAL : Orientation.VERTICAL;
-          const x = Math.floor(Math.random() * this.boardSize);
-          const y = Math.floor(Math.random() * this.boardSize);
+          const x = Math.floor(Math.random() * boardSize);
+          const y = Math.floor(Math.random() * boardSize);
           const ship = new Ship(`ship-${shipIndex}`, size, new Coordinate(x, y), dir);
           if (board.placeShip(ship, ship.origin, dir)) {
             placed = true;
@@ -81,6 +86,7 @@ export class FleetRules {
 
       if (placedAll) return [...board.ships];
     }
+    board.clear();
     throw new Error('Не удалось сгенерировать случайную расстановку флота');
   }
 }

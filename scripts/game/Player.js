@@ -41,8 +41,12 @@ export class Player {
   }
 
   recordShotResult(result) {
-    this.trackingBoard.applyShotResult(result);
-    this.stats.recordShot(result.outcome);
+    if (!result) return false;
+    const applied = this.trackingBoard.applyShotResult(result);
+    if (applied) {
+      this.stats.recordShot(result.outcome);
+    }
+    return applied;
   }
 
   hasLost() {

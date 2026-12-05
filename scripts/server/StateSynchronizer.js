@@ -30,7 +30,11 @@ export class StateSynchronizer {
 
       const local = this._localListeners.get(playerId);
       if (local && local.onState) {
-        local.onState(view);
+        try {
+          local.onState(view);
+        } catch (err) {
+          console.warn('Ошибка локального слушателя состояния:', err);
+        }
       }
 
       const peerId = peers.get(playerId);
@@ -56,7 +60,11 @@ export class StateSynchronizer {
     if (localPlayerId) {
       const local = this._localListeners.get(localPlayerId);
       if (local && local.onSummary) {
-        local.onSummary(summary);
+        try {
+          local.onSummary(summary);
+        } catch (err) {
+          console.warn('Ошибка локального слушателя итогов матча:', err);
+        }
       }
     }
     if (peerId && this.transport) {
@@ -86,7 +94,11 @@ export class StateSynchronizer {
   notifyLocalOpponentLeft(playerId, info = {}) {
     const local = this._localListeners.get(playerId);
     if (local && local.onOpponentLeft) {
-      local.onOpponentLeft(info);
+      try {
+        local.onOpponentLeft(info);
+      } catch (err) {
+        console.warn('Ошибка локального слушателя выхода соперника:', err);
+      }
     }
   }
 }

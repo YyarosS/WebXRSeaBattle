@@ -6,7 +6,8 @@ export class SessionCode {
   }
 
   toPeerId() {
-    return `${PEER_PREFIX}${this.value}`;
+    const safe = this.value.replace(/[^A-Z0-9_-]/g, '');
+    return `${PEER_PREFIX}${safe}`;
   }
 
   toJoinUrl(baseUrl) {
@@ -28,14 +29,23 @@ export class SessionCodeGenerator {
 
   generate() {
     let code = '';
-    for (let i = 0; i < this.length; i += 1) {
-      code += this.alphabet[Math.floor(Math.random() * this.alphabet.length)];
+    if (typeof globalThis.crypto?.getRandomValues === 'function') {
+      const bytes = new Uint8Array(this.length);
+      globalThis.crypto.getRandomValues(bytes);
+      for (let i = 0; i < this.length; i += 1) {
+        code += this.alphabet[bytes[i] % this.alphabet.length];
+      }
+    } else {
+      for (let i = 0; i < this.length; i += 1) {
+        code += this.alphabet[Math.floor(Math.random() * this.alphabet.length)];
+      }
     }
     return new SessionCode(code);
   }
 
   validate(raw) {
-    const normalized = String(raw || '').trim().toUpperCase();
+    const str = raw instanceof SessionCode ? raw.value : String(raw || '');
+    const normalized = str.trim().toUpperCase();
     if (normalized.length !== this.length) return false;
     return [...normalized].every((ch) => this.alphabet.includes(ch));
   }

@@ -1,10 +1,18 @@
 import { Orientation } from './enums.js';
 import { Coordinate } from './Coordinate.js';
 
+const MAX_SHIP_SIZE = 100;
+
+function toStrictShipSize(val) {
+  if (typeof val === 'number') return val;
+  if (typeof val === 'string' && val.trim() !== '') return Number(val);
+  return NaN;
+}
+
 export class Ship {
   constructor(id, size, origin, orientation = Orientation.HORIZONTAL) {
     this.id = id;
-    this.size = Number(size);
+    this.size = toStrictShipSize(size);
     this.origin = Coordinate.from(origin);
     this.orientation = orientation;
     this.hits = new Set();
@@ -14,6 +22,9 @@ export class Ship {
     if (
       !Number.isInteger(this.size) ||
       this.size <= 0 ||
+      this.size > MAX_SHIP_SIZE ||
+      !Number.isInteger(this.origin.x) ||
+      !Number.isInteger(this.origin.y) ||
       (this.orientation !== Orientation.HORIZONTAL && this.orientation !== Orientation.VERTICAL)
     ) {
       return [];

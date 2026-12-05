@@ -46,4 +46,6 @@ async function bootstrap() {
   window.__seaBattleApp = app;
 }
 
-bootstrap();
+bootstrap().catch((err) => {
+  console.error('Ошибка запуска приложения:', err);
+});

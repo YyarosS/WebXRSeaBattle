@@ -112,6 +112,7 @@ export class PeerSessionClient extends IGameSessionClient {
   }
 
   _waitForHostSnapshot(nick, timeoutMs = 3600) {
+    if (this._localDisconnect) return Promise.resolve(false);
     if (this._lastStateVersion > 0) return Promise.resolve(true);
 
     return new Promise((resolve) => {
@@ -124,14 +125,23 @@ export class PeerSessionClient extends IGameSessionClient {
         if (this._handshakeResolver === onSnapshot) {
           this._handshakeResolver = null;
         }
+        if (this._cancelHandshake === cancel) {
+          this._cancelHandshake = null;
+        }
         resolve(ok);
       };
 
       const onSnapshot = () => finish(true);
+      const cancel = () => finish(false);
       this._handshakeResolver = onSnapshot;
+      this._cancelHandshake = cancel;
 
       this._send(MessageType.JOIN_REQUEST, { nickname: nick });
       const retryTimer = setInterval(() => {
+        if (this._localDisconnect) {
+          finish(false);
+          return;
+        }
         if (this._lastStateVersion > 0) {
           finish(true);
           return;
@@ -158,14 +168,16 @@ export class PeerSessionClient extends IGameSessionClient {
     }
 
     await this.transport.connect(this.hostPeerId);
+    if (this._localDisconnect) return;
 
     if (typeof this.transport.switchToNextBroker === 'function') {
       let joined = await this._waitForHostSnapshot(this._nickname, 3600);
-      while (!joined) {
+      while (!joined && !this._localDisconnect) {
         const switched = await this.transport.switchToNextBroker();
-        if (!switched) break;
+        if (!switched || this._localDisconnect) break;
         joined = await this._waitForHostSnapshot(this._nickname, 3600);
       }
+      if (this._localDisconnect) return;
       if (!joined) {
         this._localDisconnect = true;
         this.transport.close();
@@ -180,7 +192,7 @@ export class PeerSessionClient extends IGameSessionClient {
     let attempts = 0;
     this._joinRetryTimer = setInterval(() => {
       attempts += 1;
-      if (this._lastStateVersion > 0 || attempts >= 4) {
+      if (this._localDisconnect || this._lastStateVersion > 0 || attempts >= 4) {
         clearInterval(this._joinRetryTimer);
         this._joinRetryTimer = null;
         return;
@@ -291,6 +303,10 @@ export class PeerSessionClient extends IGameSessionClient {
 
   disconnect({ notifyPeer = true } = {}) {
     this._localDisconnect = true;
+    if (this._cancelHandshake) {
+      this._cancelHandshake();
+      this._cancelHandshake = null;
+    }
     if (this._joinRetryTimer) {
       clearInterval(this._joinRetryTimer);
       this._joinRetryTimer = null;

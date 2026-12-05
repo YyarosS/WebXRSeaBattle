@@ -36,6 +36,7 @@ export class BattleSceneRenderer {
     this._projectiles = [];
     this._waterMounts = [];
     this._waterSurfaces = [];
+    this._sharedResources = null;
     this._lastView = null;
     this._externalCamera = null;
     this._externalRenderActive = false;
@@ -332,10 +333,71 @@ export class BattleSceneRenderer {
     return true;
   }
 
+  _getSharedResources() {
+    if (this._sharedResources) return this._sharedResources;
+    const THREE = this.THREE;
+    if (!THREE) return null;
+    this._sharedResources = {
+      missGeom: new THREE.TorusGeometry(this._cellSize * 0.24, 0.014, 8, 18),
+      missMat: new THREE.MeshStandardMaterial({
+        color: 0xdaf7ff,
+        emissive: 0x65ddd6,
+        emissiveIntensity: 0.25,
+        roughness: 0.3,
+      }),
+      flameGeom: new THREE.ConeGeometry(this._cellSize * 0.22, this._cellSize * 0.65, 7),
+      flameHitMat: new THREE.MeshStandardMaterial({
+        color: 0xff8f00,
+        emissive: 0xff5722,
+        emissiveIntensity: 0.85,
+        roughness: 0.4,
+      }),
+      flameSunkMat: new THREE.MeshStandardMaterial({
+        color: 0xff3d00,
+        emissive: 0xd50000,
+        emissiveIntensity: 0.85,
+        roughness: 0.4,
+      }),
+      smokeGeom: new THREE.SphereGeometry(this._cellSize * 0.16, 8, 8),
+      smokeMat: new THREE.MeshStandardMaterial({
+        color: 0x2b2b33,
+        transparent: true,
+        opacity: 0.65,
+        roughness: 0.9,
+      }),
+      shellGeom: new THREE.SphereGeometry(0.045, 10, 10),
+      shellMat: new THREE.MeshBasicMaterial({ color: 0xffe082 }),
+    };
+    return this._sharedResources;
+  }
+
+  _disposeSubtree(obj, { disposeGeometry = false, disposeTextures = false } = {}) {
+    if (!obj || typeof obj.traverse !== 'function') return;
+    obj.traverse((node) => {
+      if (!node.isMesh) return;
+      if (disposeGeometry && typeof node.geometry?.dispose === 'function') {
+        node.geometry.dispose();
+      }
+      if (node.material) {
+        const mats = Array.isArray(node.material) ? node.material : [node.material];
+        for (const m of mats) {
+          if (disposeTextures) {
+            for (const key of ['map', 'normalMap', 'roughnessMap']) {
+              if (typeof m?.[key]?.dispose === 'function') m[key].dispose();
+            }
+          }
+          if (typeof m?.dispose === 'function') m.dispose();
+        }
+      }
+    });
+  }
+
   _renderShipsGroup(group, ships, grid, isEnemy) {
     if (!group) return;
     while (group.children.length > 0) {
-      group.remove(group.children[0]);
+      const child = group.children[0];
+      this._disposeSubtree(child, { disposeGeometry: false, disposeTextures: false });
+      group.remove(child);
     }
 
     for (let idx = 0; idx < ships.length; idx += 1) {
@@ -368,7 +430,8 @@ export class BattleSceneRenderer {
 
   _renderBoardMarkers(group, grid) {
     const THREE = this.THREE;
-    if (!group || !Array.isArray(grid)) return;
+    const res = this._getSharedResources();
+    if (!group || !Array.isArray(grid) || !res) return;
 
     while (group.children.length > 0) {
       group.remove(group.children[0]);
@@ -381,42 +444,22 @@ export class BattleSceneRenderer {
         const pz = y * this._step - this._halfBoard;
 
         if (state === CellState.MISS) {
-          // Белое кольцо всплеска на воде
-          const ringGeom = new THREE.TorusGeometry(this._cellSize * 0.24, 0.014, 8, 18);
-          const ringMat = new THREE.MeshStandardMaterial({
-            color: 0xdaf7ff,
-            emissive: 0x65ddd6,
-            emissiveIntensity: 0.25,
-            roughness: 0.3,
-          });
-          const ring = new THREE.Mesh(ringGeom, ringMat);
+          const ring = new THREE.Mesh(res.missGeom, res.missMat);
           ring.rotation.x = Math.PI / 2;
           ring.position.set(px, 0.032, pz);
           group.add(ring);
         } else if (state === CellState.HIT || state === CellState.SUNK) {
-          // 3D-пламя и дым в точке попадания
           const fireGroup = new THREE.Group();
           fireGroup.position.set(px, 0.04, pz);
 
-          const flameGeom = new THREE.ConeGeometry(this._cellSize * 0.22, this._cellSize * 0.65, 7);
-          const flameMat = new THREE.MeshStandardMaterial({
-            color: state === CellState.SUNK ? 0xff3d00 : 0xff8f00,
-            emissive: state === CellState.SUNK ? 0xd50000 : 0xff5722,
-            emissiveIntensity: 0.85,
-            roughness: 0.4,
-          });
-          const flame = new THREE.Mesh(flameGeom, flameMat);
+          const flame = new THREE.Mesh(
+            res.flameGeom,
+            state === CellState.SUNK ? res.flameSunkMat : res.flameHitMat,
+          );
           flame.position.y = this._cellSize * 0.32;
           fireGroup.add(flame);
 
-          const smokeGeom = new THREE.SphereGeometry(this._cellSize * 0.16, 8, 8);
-          const smokeMat = new THREE.MeshStandardMaterial({
-            color: 0x2b2b33,
-            transparent: true,
-            opacity: 0.65,
-            roughness: 0.9,
-          });
-          const smoke = new THREE.Mesh(smokeGeom, smokeMat);
+          const smoke = new THREE.Mesh(res.smokeGeom, res.smokeMat);
           smoke.position.set(0.02, this._cellSize * 0.72, -0.01);
           fireGroup.add(smoke);
 
@@ -442,22 +485,24 @@ export class BattleSceneRenderer {
 
   playShotEffect(result, view = this._lastView) {
     const THREE = this.THREE;
-    if (!THREE || !result || !result.coord || result.outcome === ShotOutcome.INVALID || !this._effectsGroup) return;
+    const res = this._getSharedResources();
+    if (!THREE || !res || !result || !result.coord || result.outcome === ShotOutcome.INVALID || !this._effectsGroup) return;
 
     const isMyTurnNow = view ? view.currentTurnPlayerId === view.selfPlayerId : true;
     const shooterIsSelf = result.shooterId && view?.selfPlayerId
       ? result.shooterId === view.selfPlayerId
       : (result.outcome === ShotOutcome.MISS ? !isMyTurnNow : isMyTurnNow);
+    const fromGroup = shooterIsSelf ? this._ownGridGroup : this._enemyGridGroup;
+    const toGroup = shooterIsSelf ? this._enemyGridGroup : this._ownGridGroup;
     const fromZ = shooterIsSelf ? this._ownTargetZ : this._enemyTargetZ;
     const toZ = shooterIsSelf ? this._enemyTargetZ : this._ownTargetZ;
 
     const targetX = result.coord.x * this._step - this._halfBoard;
-    const targetZ = toZ + result.coord.y * this._step - this._halfBoard;
+    const localTargetZ = result.coord.y * this._step - this._halfBoard;
+    const targetZ = toZ + localTargetZ;
 
     // Снаряд летит со стороны атакующего поля в выбранную клетку атакуемого по параболе
-    const shellGeom = new THREE.SphereGeometry(0.045, 10, 10);
-    const shellMat = new THREE.MeshBasicMaterial({ color: 0xffe082 });
-    const shell = new THREE.Mesh(shellGeom, shellMat);
+    const shell = new THREE.Mesh(res.shellGeom, res.shellMat);
 
     const start = new THREE.Vector3(0, 0.3, fromZ);
     const end = new THREE.Vector3(targetX, 0.06, targetZ);
@@ -466,6 +511,9 @@ export class BattleSceneRenderer {
 
     this._projectiles.push({
       mesh: shell,
+      fromGroup,
+      toGroup,
+      localTargetZ,
       start,
       end,
       startedAt: (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.001,
@@ -502,7 +550,9 @@ export class BattleSceneRenderer {
     for (const slot of this._waterMounts) {
       const { mount, span, phase } = slot;
       while (mount.children.length > 0) {
-        mount.remove(mount.children[0]);
+        const child = mount.children[0];
+        this._disposeSubtree(child, { disposeGeometry: true, disposeTextures: true });
+        mount.remove(child);
       }
 
       const primary = this._createWaterLayer(template, {
@@ -682,10 +732,12 @@ export class BattleSceneRenderer {
       f.mesh.scale.set(1, s, 1);
     }
 
-    // Полёт 3D-снарядов
+    // Полёт 3D-снарядов (динамически привязан к текущему положению движущихся полей)
     const nowSec = (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.001;
     for (let i = this._projectiles.length - 1; i >= 0; i -= 1) {
       const p = this._projectiles[i];
+      if (p.fromGroup) p.start.z = p.fromGroup.position.z;
+      if (p.toGroup) p.end.z = p.toGroup.position.z + p.localTargetZ;
       const u = Math.min(1, (nowSec - p.startedAt) / p.duration);
       p.mesh.position.lerpVectors(p.start, p.end, u);
       p.mesh.position.y += Math.sin(u * Math.PI) * 1.15;
@@ -718,10 +770,40 @@ export class BattleSceneRenderer {
       cancelAnimationFrame(this._rafId);
       this._rafId = null;
     }
+
+    for (const slot of this._waterMounts) {
+      this._disposeSubtree(slot.mount, { disposeGeometry: true, disposeTextures: true });
+    }
+    this._disposeSubtree(this._ownShipsGroup, { disposeGeometry: false, disposeTextures: false });
+    this._disposeSubtree(this._enemyShipsGroup, { disposeGeometry: false, disposeTextures: false });
+    if (this._cellMaterials) {
+      for (const mat of Object.values(this._cellMaterials)) {
+        if (typeof mat?.dispose === 'function') mat.dispose();
+      }
+      this._cellMaterials = null;
+    }
+    if (this._sharedResources) {
+      for (const r of Object.values(this._sharedResources)) {
+        if (typeof r?.dispose === 'function') r.dispose();
+      }
+      this._sharedResources = null;
+    }
+    if (this._hoverReticle) {
+      this._disposeSubtree(this._hoverReticle, { disposeGeometry: true, disposeTextures: false });
+      this._hoverReticle = null;
+    }
+
     if (this.renderer) {
       this.renderer.dispose();
       this.renderer = null;
     }
+    this._ownGridGroup = null;
+    this._enemyGridGroup = null;
+    this._ownShipsGroup = null;
+    this._enemyShipsGroup = null;
+    this._ownMarkersGroup = null;
+    this._enemyMarkersGroup = null;
+    this._effectsGroup = null;
     this._ownCells = [];
     this._enemyCells = [];
     this._animatedShips = [];

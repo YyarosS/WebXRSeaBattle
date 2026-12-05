@@ -588,9 +588,11 @@ export class PseudoArCameraTracker extends IArTrackingStrategy {
     this._sceneRoot = null;
     this._tracking = false;
     this._listeners = [];
+    this._startToken = 0;
   }
 
   async start(video, root, { sceneRenderer = null } = {}) {
+    const token = ++this._startToken;
     this.videoElement = video;
     this._sceneRoot = root;
     if (video) {
@@ -606,10 +608,15 @@ export class PseudoArCameraTracker extends IArTrackingStrategy {
 
     if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia && video) {
       try {
-        this.mediaStream = await navigator.mediaDevices.getUserMedia({
+        const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: { ideal: 'environment' } },
           audio: false,
         });
+        if (token !== this._startToken) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        this.mediaStream = stream;
         video.playsInline = true;
         video.muted = true;
         video.srcObject = this.mediaStream;
@@ -618,6 +625,11 @@ export class PseudoArCameraTracker extends IArTrackingStrategy {
         // Если камера недоступна (напр. ПК без камеры), 3D-арена работает поверх морского градиента
         this.mediaStream = null;
       }
+    }
+
+    if (token !== this._startToken) {
+      this.stop();
+      return;
     }
 
     this._tracking = true;
@@ -655,6 +667,7 @@ export class PseudoArCameraTracker extends IArTrackingStrategy {
   }
 
   stop() {
+    this._startToken += 1;
     if (this.mediaStream) {
       this.mediaStream.getTracks().forEach((t) => t.stop());
       this.mediaStream = null;
@@ -694,6 +707,7 @@ export class ArModeController {
     this._ctx = {};
     this._listeners = [];
     this._switching = false;
+    this._opToken = 0;
   }
 
   onTrackingChange(cb) {
@@ -711,24 +725,28 @@ export class ArModeController {
   }
 
   async initAuto(video, root, ctx = {}) {
+    const token = ++this._opToken;
     this._video = video;
     this._root = root;
     this._ctx = ctx;
     this.lastError = '';
     try {
-      await this.switchMode(ArMode.SURFACE_AR);
+      await this.switchMode(ArMode.SURFACE_AR, token);
+      if (token !== this._opToken) return this.currentMode;
       this.isSurfaceAvailable = true;
     } catch (err) {
+      if (token !== this._opToken) return this.currentMode;
       this.isSurfaceAvailable = false;
       this.lastError = err?.message || 'SLAM недоступен';
       console.warn('[8thWall SLAM fallback]', err);
-      await this.fallbackToPseudoAr();
+      await this.fallbackToPseudoAr(token);
     }
     return this.currentMode;
   }
 
-  async switchMode(mode) {
-    if (this._switching) return;
+  async switchMode(mode, externalToken = null) {
+    if (this._switching && externalToken === null) return;
+    const token = externalToken ?? ++this._opToken;
     this._switching = true;
     try {
       if (this.activeStrategy) {
@@ -740,16 +758,32 @@ export class ArModeController {
       }
       const next = mode === ArMode.SURFACE_AR ? this.surfaceTracker : this.pseudoTracker;
       await next.start(this._video, this._root, this._ctx);
+      if (token !== this._opToken) {
+        next.stop();
+        return;
+      }
       this.activeStrategy = next;
       this.currentMode = next.getMode();
       this._listeners.forEach((cb) => cb(this.currentMode, this.isTracking(), this.lastError));
     } finally {
-      this._switching = false;
+      if (token === this._opToken) {
+        this._switching = false;
+      }
     }
   }
 
-  async fallbackToPseudoAr() {
-    await this.switchMode(ArMode.PSEUDO_AR);
+  async fallbackToPseudoAr(externalToken = null) {
+    await this.switchMode(ArMode.PSEUDO_AR, externalToken);
+  }
+
+  stop() {
+    this._opToken += 1;
+    this._switching = false;
+    try { this.surfaceTracker.stop(); } catch { /* ignore */ }
+    try { this.pseudoTracker.stop(); } catch { /* ignore */ }
+    this.activeStrategy = null;
+    this._root = null;
+    this._ctx = {};
   }
 
   resetSurface() {

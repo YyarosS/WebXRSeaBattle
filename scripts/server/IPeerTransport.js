@@ -10,6 +10,30 @@ export class IPeerTransport {
   close() { throw new Error('Not implemented'); }
 }
 
+const VALID_PEER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const MAX_PENDING_QUEUE = 50;
+
+function isValidPeerId(id) {
+  return typeof id === 'string' && VALID_PEER_ID_RE.test(id);
+}
+
+function randomIdToken(length = 8) {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  let out = '';
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const bytes = new Uint8Array(length);
+    globalThis.crypto.getRandomValues(bytes);
+    for (let i = 0; i < length; i += 1) {
+      out += alphabet[bytes[i] % alphabet.length];
+    }
+    return out;
+  }
+  for (let i = 0; i < length; i += 1) {
+    out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return out;
+}
+
 const DEFAULT_PEER_OPTIONS = {
   debug: 1,
   config: {
@@ -70,13 +94,21 @@ export class PeerJsTransport extends IPeerTransport {
   _bindConnection(conn) {
     if (!conn || conn.__bound) return;
     conn.__bound = true;
+    const prev = this.connections.get(conn.peer);
+    if (prev && prev !== conn) {
+      try { prev.close(); } catch { /* ignore */ }
+    }
     this.connections.set(conn.peer, conn);
 
     const flushQueue = () => {
       const queue = this._pendingQueues.get(conn.peer);
       if (!queue || queue.length === 0) return;
       while (queue.length > 0 && conn.open) {
-        conn.send(queue.shift());
+        try {
+          conn.send(queue.shift());
+        } catch {
+          break;
+        }
       }
     };
 
@@ -115,15 +147,16 @@ export class PeerJsTransport extends IPeerTransport {
       };
 
       const timer = setTimeout(() => {
-        this.close();
+        this._teardownPeer();
         done(reject, new Error('Таймаут подключения к серверу PeerJS. Проверьте интернет или используйте «Локальный режим».'));
       }, timeoutMs);
 
+      this._teardownPeer();
       this.peer = new PeerCtor(peerId, this.peerOptions);
       this.peer.on('open', () => done(resolve));
       this.peer.on('error', (err) => {
         if (!settled) {
-          this.close();
+          this._teardownPeer();
           done(reject, new Error(formatPeerError(err, 'host')));
         }
       });
@@ -146,14 +179,15 @@ export class PeerJsTransport extends IPeerTransport {
       };
 
       const timer = setTimeout(() => {
-        this.close();
+        this._teardownPeer();
         done(reject, new Error('Таймаут подключения к комнате. Проверьте код сессии или включите «Локальный режим».'));
       }, timeoutMs);
 
+      this._teardownPeer();
       this.peer = new PeerCtor(undefined, this.peerOptions);
       this.peer.on('error', (err) => {
         if (!settled) {
-          this.close();
+          this._teardownPeer();
           done(reject, new Error(formatPeerError(err, 'connect')));
         }
       });
@@ -167,7 +201,7 @@ export class PeerJsTransport extends IPeerTransport {
         }
         conn.on('error', (err) => {
           if (!settled) {
-            this.close();
+            this._teardownPeer();
             done(reject, new Error(formatPeerError(err, 'connect')));
           }
         });
@@ -178,12 +212,18 @@ export class PeerJsTransport extends IPeerTransport {
   send(peerId, msg) {
     const conn = this.connections.get(peerId);
     if (conn && conn.open) {
-      conn.send(msg);
+      try {
+        conn.send(msg);
+      } catch {
+        // Игнорируем ошибку отправки в закрывающийся канал
+      }
       return;
     }
     if (conn) {
       const queue = this._pendingQueues.get(peerId) || [];
-      queue.push(msg);
+      if (queue.length < MAX_PENDING_QUEUE) {
+        queue.push(msg);
+      }
       this._pendingQueues.set(peerId, queue);
     }
   }
@@ -196,13 +236,11 @@ export class PeerJsTransport extends IPeerTransport {
     this._disconnectHandlers.push(cb);
   }
 
-  close() {
+  _teardownPeer({ delayMs = 0 } = {}) {
     const conns = [...this.connections.values()];
     const peer = this.peer;
     this.connections.clear();
     this._pendingQueues.clear();
-    this._messageHandlers = [];
-    this._disconnectHandlers = [];
     this.peer = null;
 
     const finalize = () => {
@@ -214,11 +252,17 @@ export class PeerJsTransport extends IPeerTransport {
       }
     };
 
-    if (conns.length > 0) {
-      setTimeout(finalize, 150);
+    if (delayMs > 0 && conns.length > 0) {
+      setTimeout(finalize, delayMs);
     } else {
       finalize();
     }
+  }
+
+  close() {
+    this._messageHandlers = [];
+    this._disconnectHandlers = [];
+    this._teardownPeer({ delayMs: 150 });
   }
 }
 
@@ -236,6 +280,10 @@ export class BroadcastChannelTransport extends IPeerTransport {
   }
 
   _open(localPeerId) {
+    if (this.channel) {
+      try { this.channel.close(); } catch { /* ignore */ }
+      this.channel = null;
+    }
     this._localPeerId = localPeerId;
     if (typeof BroadcastChannel === 'undefined') {
       throw new Error('BroadcastChannel не поддерживается в этой среде');
@@ -243,8 +291,9 @@ export class BroadcastChannelTransport extends IPeerTransport {
     this.channel = new BroadcastChannel(this.channelName);
     this.channel.addEventListener('message', (event) => {
       const envelope = event.data;
-      if (!envelope || envelope.from === this._localPeerId) return;
-      if (envelope.to && envelope.to !== this._localPeerId) return;
+      if (!envelope || typeof envelope !== 'object') return;
+      if (typeof envelope.from !== 'string' || !envelope.from || envelope.from === this._localPeerId) return;
+      if (envelope.to !== this._localPeerId) return;
       this._messageHandlers.forEach((cb) => cb(envelope.from, envelope.msg));
     });
   }
@@ -254,7 +303,7 @@ export class BroadcastChannelTransport extends IPeerTransport {
   }
 
   async connect(peerId) {
-    const guestId = `guest-${Math.random().toString(36).slice(2, 8)}`;
+    const guestId = `guest-${randomIdToken(8)}`;
     this._open(guestId);
     this._remotePeerId = peerId;
   }
@@ -330,7 +379,7 @@ export class MqttRelayTransport extends IPeerTransport {
     this._wakeHandler = () => {
       if (this._closed || !this.client) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (!this.client.connected && typeof this.client.reconnect === 'function') {
+      if (!this.client.connected && !this.client.reconnecting && typeof this.client.reconnect === 'function') {
         try { this.client.reconnect(); } catch { /* ignore */ }
       }
     };
@@ -357,7 +406,7 @@ export class MqttRelayTransport extends IPeerTransport {
     const mqttLib = this._requireMqtt();
     return new Promise((resolve, reject) => {
       let settled = false;
-      const clientId = `sb_${localPeerId}_${Math.random().toString(36).slice(2, 7)}`;
+      const clientId = `sb_${localPeerId}_${randomIdToken(8)}`;
       const inboxTopic = `${MQTT_TOPIC_PREFIX}${localPeerId}`;
       const client = mqttLib.connect(brokerUrl, {
         clientId,
@@ -385,7 +434,8 @@ export class MqttRelayTransport extends IPeerTransport {
         try {
           const text = typeof payloadBuf === 'string' ? payloadBuf : payloadBuf.toString();
           const envelope = JSON.parse(text);
-          if (!envelope || envelope.from === this._localPeerId) return;
+          if (!envelope || typeof envelope !== 'object') return;
+          if (!isValidPeerId(envelope.from) || envelope.from === this._localPeerId) return;
           this._messageHandlers.forEach((cb) => cb(envelope.from, envelope.msg));
         } catch {
           // Игнорируем некорректные пакеты
@@ -436,21 +486,33 @@ export class MqttRelayTransport extends IPeerTransport {
   }
 
   async _open(localPeerId, startBrokerIndex = 0) {
+    if (!isValidPeerId(localPeerId)) {
+      throw new Error('Некорректный идентификатор пира для MQTT');
+    }
     this._closed = false;
     this._localPeerId = localPeerId;
     this._disconnectCurrentClient();
 
     let lastErr = null;
     for (let i = startBrokerIndex; i < this.brokers.length; i += 1) {
+      if (this._closed) return;
       const brokerUrl = this.brokers[i];
       try {
-        this.client = await this._connectToBroker(brokerUrl, localPeerId);
+        const client = await this._connectToBroker(brokerUrl, localPeerId);
+        if (this._closed) {
+          client.__closed = true;
+          try { client.end(true); } catch { /* ignore */ }
+          return;
+        }
+        this.client = client;
         this._activeBrokerIndex = i;
         break;
       } catch (err) {
         lastErr = err;
       }
     }
+
+    if (this._closed) return;
 
     if (!this.client) {
       throw new Error(
@@ -468,7 +530,7 @@ export class MqttRelayTransport extends IPeerTransport {
     if (nextIndex >= this.brokers.length) return false;
     try {
       await this._open(this._localPeerId, nextIndex);
-      return true;
+      return !this._closed && Boolean(this.client);
     } catch {
       return false;
     }
@@ -479,23 +541,26 @@ export class MqttRelayTransport extends IPeerTransport {
   }
 
   async connect(peerId) {
-    const guestId = `guest-${Math.random().toString(36).slice(2, 9)}`;
+    if (!isValidPeerId(peerId)) {
+      throw new Error('Некорректный код комнаты');
+    }
+    const guestId = `guest-${randomIdToken(9)}`;
     await this._open(guestId, 0);
     this._remotePeerId = peerId;
   }
 
   send(peerId, msg) {
-    if (this._closed) return;
+    if (this._closed || !isValidPeerId(peerId)) return;
     const topic = `${MQTT_TOPIC_PREFIX}${peerId}`;
     const payload = JSON.stringify({ from: this._localPeerId, msg });
     if (this.client && this.client.connected) {
       this.client.publish(topic, payload, { qos: 1 });
       return;
     }
-    if (this._outbox.length < 50) {
+    if (this._outbox.length < MAX_PENDING_QUEUE) {
       this._outbox.push({ topic, payload });
     }
-    if (this.client && typeof this.client.reconnect === 'function') {
+    if (this.client && !this.client.reconnecting && typeof this.client.reconnect === 'function') {
       try { this.client.reconnect(); } catch { /* ignore */ }
     }
   }
