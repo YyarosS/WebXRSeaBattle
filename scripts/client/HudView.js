@@ -175,7 +175,6 @@ export class HudView {
 
   renderPlacementHud({
     ready = false,
-    opponentJoined = false,
     grid = null,
     remainingShips = [],
     selfNickname = '',
@@ -184,8 +183,7 @@ export class HudView {
     onGridPointerDown = null,
   } = {}) {
     const remaining = remainingShips.length;
-    const locked = ready || !opponentJoined;
-    const isReady = ready && opponentJoined && remaining === 0;
+    const isReady = ready && remaining === 0;
     const hasSelectedShip = Boolean(selectedShipCoords && selectedShipCoords.length > 0);
 
     if (this.els.placementSelfName && selfNickname) {
@@ -196,20 +194,18 @@ export class HudView {
     }
 
     if (this.els.btnReady) {
-      this.els.btnReady.disabled = !opponentJoined || remaining > 0;
+      this.els.btnReady.disabled = remaining > 0;
       this.els.btnReady.textContent = isReady ? 'Отмена' : 'Готово';
       this.els.btnReady.classList.toggle('btn--ready-active', isReady);
     }
-    if (this.els.btnAutoPlace) this.els.btnAutoPlace.disabled = locked;
+    if (this.els.btnAutoPlace) this.els.btnAutoPlace.disabled = ready;
     if (this.els.btnRotateShip) {
-      this.els.btnRotateShip.disabled = locked || !hasSelectedShip;
+      this.els.btnRotateShip.disabled = ready || !hasSelectedShip;
     }
-    if (this.els.btnClearBoard) this.els.btnClearBoard.disabled = locked;
+    if (this.els.btnClearBoard) this.els.btnClearBoard.disabled = ready;
 
     if (this.els.placementHint) {
-      if (!opponentJoined) {
-        this.els.placementHint.textContent = 'Ожидание подключения соперника...';
-      } else if (remaining > 0) {
+      if (remaining > 0) {
         this.els.placementHint.textContent = `Перетащите корабли на поле: ${remaining}`;
       } else if (ready) {
         this.els.placementHint.textContent = 'Вы готовы — ожидание соперника...';
@@ -222,13 +218,13 @@ export class HudView {
       this._renderPlacementGrid(
         this.els.placementGrid,
         grid,
-        locked ? null : onGridPointerDown,
-        locked ? null : selectedShipCoords,
+        ready ? null : onGridPointerDown,
+        ready ? null : selectedShipCoords,
       );
     }
 
     if (this.els.placementDock) {
-      this._renderShipDock(this.els.placementDock, remainingShips, locked ? null : onDockPointerDown);
+      this._renderShipDock(this.els.placementDock, remainingShips, ready ? null : onDockPointerDown);
     }
   }
 
@@ -351,42 +347,22 @@ export class HudView {
     }
   }
 
-  _escapeHtml(value) {
-    return String(value ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#39;');
-  }
-
   renderMatchSummary(summary) {
     if (!this.els.summaryModal || !summary) return;
     const label = OUTCOME_LABELS[summary.outcome] || summary.outcome;
     this.els.summaryTitle.textContent = label;
-    if (this.els.btnRematch) {
-      this.els.btnRematch.disabled = false;
-      this.els.btnRematch.textContent = 'Реванш';
-    }
     const stats = summary.localStats || {};
     this.els.summaryDetails.innerHTML = `
-      <p>Соперник: <strong>${this._escapeHtml(summary.opponentNickname)}</strong></p>
-      <p>Время боя: <strong>${this._escapeHtml(summary.startedAt)} – ${this._escapeHtml(summary.finishedAt)}</strong> (${Number(summary.durationSec) || 0} с)</p>
-      <p>Выстрелы: <strong>${Number(stats.totalShots ?? 0)}</strong>, попадания: <strong>${Number(stats.hits ?? 0)}</strong></p>
-      <p>Точность: <strong>${Number(stats.accuracyPercent ?? 0)}%</strong></p>
+      <p>Соперник: <strong>${summary.opponentNickname}</strong></p>
+      <p>Время боя: <strong>${summary.startedAt} – ${summary.finishedAt}</strong> (${summary.durationSec} с)</p>
+      <p>Выстрелы: <strong>${stats.totalShots ?? 0}</strong>, попадания: <strong>${stats.hits ?? 0}</strong></p>
+      <p>Точность: <strong>${stats.accuracyPercent ?? 0}%</strong></p>
     `;
     this.els.summaryModal.classList.remove('hidden');
   }
 
-  setRematchPending(pending) {
-    if (!this.els.btnRematch) return;
-    this.els.btnRematch.disabled = Boolean(pending);
-    this.els.btnRematch.textContent = pending ? 'Ожидание соперника...' : 'Реванш';
-  }
-
   hideMatchSummary() {
     this.els.summaryModal?.classList.add('hidden');
-    this.setRematchPending(false);
   }
 
   renderHistory(records) {
@@ -397,12 +373,12 @@ export class HudView {
       this.els.historyTableBody.innerHTML = records
         .map((r) => `
           <tr>
-            <td>${this._escapeHtml(r.opponentNickname)}</td>
-            <td>${this._escapeHtml(OUTCOME_LABELS[r.result] || r.result)}</td>
-            <td>${this._escapeHtml(r.battleDate)}</td>
-            <td>${this._escapeHtml(r.startedAt)}</td>
-            <td>${this._escapeHtml(r.finishedAt)}</td>
-            <td>${Number(r.accuracyPercent ?? 0)}%</td>
+            <td>${r.opponentNickname}</td>
+            <td>${OUTCOME_LABELS[r.result] || r.result}</td>
+            <td>${r.battleDate}</td>
+            <td>${r.startedAt}</td>
+            <td>${r.finishedAt}</td>
+            <td>${r.accuracyPercent ?? 0}%</td>
           </tr>
         `)
         .join('');

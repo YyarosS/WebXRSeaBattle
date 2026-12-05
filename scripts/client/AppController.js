@@ -43,7 +43,6 @@ export class AppController {
     this._arInitialized = false;
     this._arInitPromise = null;
     this._resizeBound = false;
-    this._lastPlayedShotVersion = -1;
   }
 
   async init() {
@@ -144,39 +143,36 @@ export class AppController {
     els.inputImportHistory?.addEventListener('change', async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
-      try {
-        const records = await this.historyRepo.importJsonFile(file);
-        this.hudView.renderHistory(records);
-        await this._refreshHistoryVisibility();
-      } catch (err) {
-        this.hudView.showNotice('Ошибка импорта', err?.message || 'Не удалось прочитать JSON-файл истории боёв.');
-      } finally {
-        e.target.value = '';
-      }
+      const records = await this.historyRepo.importJsonFile(file);
+      this.hudView.renderHistory(records);
+      await this._refreshHistoryVisibility();
     });
 
     els.btnAutoPlace?.addEventListener('click', () => {
-      if (!this._canEditPlacement()) return;
+      if (this.currentView?.selfReady) return;
       this._autoPlaceDraft();
     });
     els.btnRotateShip?.addEventListener('click', () => {
-      if (!this._canEditPlacement()) return;
+      if (this.currentView?.selfReady) return;
       this._rotateSelectedShip();
     });
     els.btnClearBoard?.addEventListener('click', () => {
-      if (!this._canEditPlacement()) return;
+      if (this.currentView?.selfReady) return;
       this._draftBoard.clear();
       this._selectedShipId = null;
       this._renderDraftPlacement();
     });
 
     els.btnReady?.addEventListener('click', () => {
-      if (!this.currentView?.opponentJoined || !this._rules.validateFleet(this._draftBoard.ships)) {
+      if (!this._rules.validateFleet(this._draftBoard.ships)) {
         return;
       }
       requestMotionPermissions();
       const nextReady = !this.currentView?.selfReady;
-      this.sessionClient?.setReady(nextReady, nextReady ? this._draftBoard.ships : null);
+      if (nextReady) {
+        this.sessionClient?.submitFleet(this._draftBoard.ships);
+      }
+      this.sessionClient?.setReady(nextReady);
     });
 
     // Глобальные обработчики перетаскивания кораблей (мышь и тач)
@@ -256,7 +252,7 @@ export class AppController {
     els.btnGameExit?.addEventListener('click', () => this.leaveSession());
     els.btnSummaryMenu?.addEventListener('click', () => this.leaveSession());
     els.btnRematch?.addEventListener('click', () => {
-      this.hudView.setRematchPending(true);
+      this.hudView.hideMatchSummary();
       this._draftBoard.clear();
       this._selectedShipId = null;
       this.sessionClient?.requestRematch();
@@ -345,8 +341,8 @@ export class AppController {
     const opponentName = info?.nickname || this.currentView?.opponentNickname || '';
     this.leaveSession({ notifyPeer: false });
     const message = opponentName
-      ? `Игра прервана, так как игрок «${opponentName}» вышел из сессии.`
-      : 'Игра прервана, так как противник вышел из сессии.';
+      ? `Игрок «${opponentName}» вышел из сессии. Игра приостановлена.`
+      : 'Соперник вышел из сессии. Игра приостановлена.';
     this.hudView.showNotice('Соперник вышел', message);
   }
 
@@ -390,9 +386,6 @@ export class AppController {
       this.sessionClient = new PeerSessionClient(transport, this.historyRepo);
       this._attachClientCallbacks();
 
-      this.currentView = null;
-      this._draftBoard.clear();
-      this._selectedShipId = null;
       this._sessionCode = code.toUpperCase();
       await this.sessionClient.connect(this._sessionCode, nickname);
       this._sessionCode = this.sessionClient.sessionCode || this._sessionCode;
@@ -401,6 +394,8 @@ export class AppController {
         ready: Boolean(this.currentView?.opponentReady),
         nickname: this.currentView?.opponentNickname || '',
       }, this._getNickname());
+      this._draftBoard.clear();
+      this._selectedShipId = null;
       this.hudView.setScreen('placement');
       this._renderDraftPlacement();
       this._setMenuBusy(false, '');
@@ -478,12 +473,8 @@ export class AppController {
     return remaining;
   }
 
-  _canEditPlacement() {
-    return Boolean(this.currentView?.opponentJoined) && !this.currentView?.selfReady;
-  }
-
   _startShipDrag(e, { source, size, orientation, originalShip = null }) {
-    if (!this._canEditPlacement()) return;
+    if (this.currentView?.selfReady) return;
     if (e.button !== undefined && e.button !== 0) return;
     e.preventDefault();
 
@@ -653,7 +644,7 @@ export class AppController {
   }
 
   _handleBoardShipPointerDown(e, x, y) {
-    if (!this._canEditPlacement()) return;
+    if (this.currentView?.selfReady) return;
     const cell = this._draftBoard.getCell(new Coordinate(x, y));
     if (!cell?.shipId) return;
     const ship = this._draftBoard.ships.find((s) => s.id === cell.shipId);
@@ -686,7 +677,6 @@ export class AppController {
     }
     this.hudView.renderPlacementHud({
       ready: Boolean(this.currentView?.selfReady),
-      opponentJoined: Boolean(this.currentView?.opponentJoined),
       grid,
       remainingShips,
       selfNickname: this._getNickname(),
@@ -778,26 +768,15 @@ export class AppController {
     }, this._getNickname());
 
     if (view.phase === GamePhase.PLACEMENT) {
-      if (this._arInitialized || this._arInitPromise || this.arController.activeStrategy) {
-        this.arController.activeStrategy?.stop();
-        this.arController.activeStrategy = null;
-        this.hudView.resetArAlertState();
-        this._arInitialized = false;
-        this._arInitPromise = null;
-      }
-      this.hudView.hideMatchSummary();
       this.hudView.setScreen('placement');
       this._renderDraftPlacement();
     } else if (view.phase === GamePhase.BATTLE || view.phase === GamePhase.FINISHED) {
       this.hudView.setScreen('game');
       this.hudView.renderBattleHud(view, this._getNickname());
       await this._ensureSceneReady();
-      const latestView = this.currentView || view;
-      if (latestView.phase !== GamePhase.BATTLE && latestView.phase !== GamePhase.FINISHED) return;
-      this.sceneRenderer.renderState(latestView);
-      if (latestView.lastShotResult && latestView.stateVersion !== this._lastPlayedShotVersion) {
-        this._lastPlayedShotVersion = latestView.stateVersion;
-        this.sceneRenderer.playShotEffect(latestView.lastShotResult, latestView);
+      this.sceneRenderer.renderState(view);
+      if (view.lastShotResult) {
+        this.sceneRenderer.playShotEffect(view.lastShotResult, view);
       }
       this._startArTrackingInBackground();
     }
@@ -849,7 +828,6 @@ export class AppController {
     this._sceneInitPromise = null;
     this._arInitialized = false;
     this._arInitPromise = null;
-    this._lastPlayedShotVersion = -1;
     this.sessionClient?.disconnect({ notifyPeer });
     this.sessionClient = null;
     this.currentView = null;

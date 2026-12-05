@@ -42,8 +42,8 @@ export class LocalHostClientAdapter extends IGameSessionClient {
     return this.hostSession.handleFleetSubmit(this.localPlayerId, ships);
   }
 
-  setReady(ready, ships = null) {
-    return this.hostSession.handleReadyToggle(this.localPlayerId, ready, ships);
+  setReady(ready) {
+    return this.hostSession.handleReadyToggle(this.localPlayerId, ready);
   }
 
   fireShot(coord) {
@@ -92,52 +92,12 @@ export class PeerSessionClient extends IGameSessionClient {
     this._lastStateVersion = 0;
     this._localDisconnect = false;
     this._opponentLeftNotified = false;
-    this._handshakeResolver = null;
 
     this.transport.onMessage((_peerId, msg) => this._handleMessage(msg));
     this.transport.onDisconnect(() => {
       if (!this._localDisconnect) {
         this._emitOpponentLeft({ nickname: '' });
       }
-    });
-    if (typeof this.transport.onReconnect === 'function') {
-      this.transport.onReconnect(() => {
-        if (!this._localDisconnect && this.hostPeerId) {
-          this._send(MessageType.JOIN_REQUEST, { nickname: this._nickname });
-        }
-      });
-    }
-  }
-
-  _waitForHostSnapshot(nick, timeoutMs = 3600) {
-    if (this._lastStateVersion > 0) return Promise.resolve(true);
-
-    return new Promise((resolve) => {
-      let settled = false;
-      const finish = (ok) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        clearInterval(retryTimer);
-        if (this._handshakeResolver === onSnapshot) {
-          this._handshakeResolver = null;
-        }
-        resolve(ok);
-      };
-
-      const onSnapshot = (ok = true) => finish(Boolean(ok));
-      this._handshakeResolver = onSnapshot;
-
-      this._send(MessageType.JOIN_REQUEST, { nickname: nick });
-      const retryTimer = setInterval(() => {
-        if (this._lastStateVersion > 0) {
-          finish(true);
-          return;
-        }
-        this._send(MessageType.JOIN_REQUEST, { nickname: nick });
-      }, 900);
-
-      const timer = setTimeout(() => finish(false), timeoutMs);
     });
   }
 
@@ -151,20 +111,19 @@ export class PeerSessionClient extends IGameSessionClient {
     this._opponentLeftNotified = false;
 
     await this.transport.connect(this.hostPeerId);
+    this._send(MessageType.JOIN_REQUEST, { nickname: nick });
 
-    // Ждём подтверждения (первого STATE_SNAPSHOT) от хоста; при отсутствии ответа пробуем следующий брокер
-    let joined = await this._waitForHostSnapshot(this._nickname, 3600);
-    while (!joined && typeof this.transport.switchToNextBroker === 'function') {
-      const switched = await this.transport.switchToNextBroker();
-      if (!switched) break;
-      joined = await this._waitForHostSnapshot(this._nickname, 3600);
-    }
-
-    if (!joined) {
-      this._localDisconnect = true;
-      this.transport.close();
-      throw new Error('Комната не найдена или хост не отвечает. Проверьте код и убедитесь, что хост в сети.');
-    }
+    // Повторяем JOIN_REQUEST до получения первого снимка состояния (защита от потери первого пакета)
+    let attempts = 0;
+    this._joinRetryTimer = setInterval(() => {
+      attempts += 1;
+      if (this._lastStateVersion > 0 || attempts >= 4) {
+        clearInterval(this._joinRetryTimer);
+        this._joinRetryTimer = null;
+        return;
+      }
+      this._send(MessageType.JOIN_REQUEST, { nickname: nick });
+    }, 1200);
   }
 
   _send(type, payload = {}) {
@@ -184,9 +143,6 @@ export class PeerSessionClient extends IGameSessionClient {
       const view = msg.payload.view;
       if (view.stateVersion >= this._lastStateVersion) {
         this._lastStateVersion = view.stateVersion;
-        if (this._handshakeResolver) {
-          this._handshakeResolver();
-        }
         this._stateListeners.forEach((cb) => cb(view));
       }
     } else if (msg.type === MessageType.MATCH_FINISHED && msg.payload?.summary) {
@@ -217,15 +173,11 @@ export class PeerSessionClient extends IGameSessionClient {
 
   submitFleet(ships) {
     const serialized = ships.map((s) => (typeof s.toJSON === 'function' ? s.toJSON() : s));
-    this._send(MessageType.FLEET_SUBMIT, { ships: serialized, nickname: this._nickname });
+    this._send(MessageType.FLEET_SUBMIT, { ships: serialized });
   }
 
-  setReady(ready, ships = null) {
-    const payload = { ready: Boolean(ready), nickname: this._nickname };
-    if (Array.isArray(ships) && ships.length > 0) {
-      payload.ships = ships.map((s) => (typeof s.toJSON === 'function' ? s.toJSON() : s));
-    }
-    this._send(MessageType.PLAYER_READY, payload);
+  setReady(ready) {
+    this._send(MessageType.PLAYER_READY, { ready: Boolean(ready) });
   }
 
   fireShot(coord) {
@@ -254,9 +206,9 @@ export class PeerSessionClient extends IGameSessionClient {
 
   disconnect({ notifyPeer = true } = {}) {
     this._localDisconnect = true;
-    if (this._handshakeResolver) {
-      this._handshakeResolver(false);
-      this._handshakeResolver = null;
+    if (this._joinRetryTimer) {
+      clearInterval(this._joinRetryTimer);
+      this._joinRetryTimer = null;
     }
     if (notifyPeer) {
       this.notifyLeaving();

@@ -11,7 +11,6 @@ export class GridRaycaster {
     if (!this.raycaster || !camera || !grid) return null;
 
     if (viewportRect) {
-      if (!viewportRect.width || !viewportRect.height) return null;
       this.pointer.x = ((x - viewportRect.left) / viewportRect.width) * 2 - 1;
       this.pointer.y = -((y - viewportRect.top) / viewportRect.height) * 2 + 1;
     } else {
