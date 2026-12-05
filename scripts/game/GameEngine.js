@@ -47,6 +47,7 @@ export class GameEngine {
   setPlayerReady(playerId, ready) {
     const player = this.players.get(playerId);
     if (!player || this.phase !== GamePhase.PLACEMENT) return false;
+    if (ready && this.players.size < 2) return false;
     if (ready && !player.hasCompleteFleet(this.rules)) return false;
 
     player.isReady = Boolean(ready);
