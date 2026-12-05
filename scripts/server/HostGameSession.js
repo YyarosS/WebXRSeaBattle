@@ -150,12 +150,16 @@ export class HostGameSession {
     }
   }
 
+  notifyPeersHostLeft() {
+    const nickname = this.engine.getPlayer(this.hostPlayerId)?.nickname || '';
+    for (const peerId of this.connectedPeers.values()) {
+      this.synchronizer.sendPlayerLeft(peerId, { nickname });
+    }
+  }
+
   closeSession({ notifyPeer = true } = {}) {
     if (notifyPeer) {
-      const nickname = this.engine.getPlayer(this.hostPlayerId)?.nickname || '';
-      for (const peerId of this.connectedPeers.values()) {
-        this.synchronizer.sendPlayerLeft(peerId, { nickname });
-      }
+      this.notifyPeersHostLeft();
     }
     this.transport.close();
     this.connectedPeers.clear();

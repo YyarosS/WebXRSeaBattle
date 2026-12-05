@@ -244,7 +244,13 @@
             <div class="game-header__actions">
               <button id="btn-reset-surface" class="btn btn--tiny hidden" type="button">Сбросить стол</button>
               <button id="btn-toggle-ar" class="btn btn--tiny" type="button">AR / Псевдо-AR</button>
-              <button id="btn-game-exit" class="btn btn--ghost" type="button">Выйти</button>
+              <button id="btn-game-exit" class="btn btn--ghost btn--icon-only" type="button" title="Выйти" aria-label="Выйти">
+                <svg class="btn__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+                  <polyline points="16 17 21 12 16 7"/>
+                  <line x1="21" y1="12" x2="9" y2="12"/>
+                </svg>
+              </button>
             </div>
           </footer>
         </div>

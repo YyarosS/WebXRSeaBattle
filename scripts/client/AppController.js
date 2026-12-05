@@ -226,10 +226,8 @@ export class AppController {
     els.noticeModal?.addEventListener('click', (e) => {
       if (e.target === els.noticeModal) this.hudView.hideNotice();
     });
-    window.addEventListener('pagehide', () => {
-      if (this.sessionClient) {
-        this.sessionClient.disconnect({ notifyPeer: true });
-      }
+    window.addEventListener('beforeunload', () => {
+      this.sessionClient?.notifyLeaving();
     });
     els.shareBtnDiscord?.addEventListener('click', async () => {
       const { inviteUrl, shareText } = this._buildSharePayload();

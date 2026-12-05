@@ -251,30 +251,30 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   line-height: 1;
 }
 
 .btn--tiny.btn--icon-only {
-  width: 32px;
-  height: 32px;
+  width: 44px;
+  height: 44px;
   padding: 0;
 }
 
 .btn__icon {
   display: block;
-  width: 18px;
-  height: 18px;
+  width: 22px;
+  height: 22px;
   color: currentColor;
   flex-shrink: 0;
   pointer-events: none;
 }
 
 .btn--tiny .btn__icon {
-  width: 16px;
-  height: 16px;
+  width: 22px;
+  height: 22px;
 }
 
 .session-badge__share {
@@ -283,7 +283,7 @@ body {
   align-items: center;
   justify-content: center;
   align-self: stretch;
-  width: 40px;
+  width: 44px;
   height: auto;
   padding: 0;
   margin-left: auto;
@@ -307,8 +307,8 @@ body {
 }
 
 .session-badge__share .btn__icon {
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
 }
 
 /* Экран расстановки кораблей */
@@ -342,6 +342,7 @@ body {
   display: inline-flex;
   align-items: stretch;
   gap: 10px;
+  min-height: 44px;
   padding: 0 0 0 14px;
   border-radius: var(--radius-md);
   background-color: #27183e;
@@ -569,9 +570,14 @@ body {
 
 .placement-toolbar {
   display: flex;
+  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
   justify-content: center;
+}
+
+.placement-toolbar .btn {
+  min-height: 44px;
 }
 
 .placement-hint {
@@ -878,9 +884,14 @@ body {
 
 .game-header__actions {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
+}
+
+.game-header__actions .btn {
+  min-height: 44px;
 }
 
 @media (max-width: 640px) {

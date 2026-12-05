@@ -12,6 +12,7 @@ export class IGameSessionClient {
   onStateUpdate(_cb) { throw new Error('Not implemented'); }
   onMatchFinished(_cb) { throw new Error('Not implemented'); }
   onOpponentLeft(_cb) { throw new Error('Not implemented'); }
+  notifyLeaving() { throw new Error('Not implemented'); }
   disconnect(_options) { throw new Error('Not implemented'); }
 }
 
@@ -63,6 +64,10 @@ export class LocalHostClientAdapter extends IGameSessionClient {
 
   onOpponentLeft(cb) {
     this._opponentLeftListeners.push(cb);
+  }
+
+  notifyLeaving() {
+    this.hostSession.notifyPeersHostLeft();
   }
 
   disconnect(options = {}) {
@@ -195,6 +200,10 @@ export class PeerSessionClient extends IGameSessionClient {
     this._opponentLeftListeners.push(cb);
   }
 
+  notifyLeaving() {
+    this._send(MessageType.PLAYER_LEFT, { nickname: this._nickname });
+  }
+
   disconnect({ notifyPeer = true } = {}) {
     this._localDisconnect = true;
     if (this._joinRetryTimer) {
@@ -202,7 +211,7 @@ export class PeerSessionClient extends IGameSessionClient {
       this._joinRetryTimer = null;
     }
     if (notifyPeer) {
-      this._send(MessageType.PLAYER_LEFT, { nickname: this._nickname });
+      this.notifyLeaving();
     }
     this.transport.close();
   }
