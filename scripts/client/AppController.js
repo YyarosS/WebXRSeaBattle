@@ -34,6 +34,7 @@ export class AppController {
     this._rules = new FleetRules();
     this._draftBoard = new Board(this._rules.boardSize);
     this._placementOrientation = Orientation.HORIZONTAL;
+    this._selectedShipId = null;
     this._sessionCode = '';
     this._dragState = null;
     this._shipCounter = 0;
@@ -118,13 +119,12 @@ export class AppController {
     });
     els.btnRotateShip?.addEventListener('click', () => {
       if (this.currentView?.selfReady) return;
-      this._placementOrientation =
-        this._placementOrientation === Orientation.HORIZONTAL ? Orientation.VERTICAL : Orientation.HORIZONTAL;
-      this._renderDraftPlacement();
+      this._rotateSelectedShip();
     });
     els.btnClearBoard?.addEventListener('click', () => {
       if (this.currentView?.selfReady) return;
       this._draftBoard.clear();
+      this._selectedShipId = null;
       this._renderDraftPlacement();
     });
 
@@ -185,6 +185,7 @@ export class AppController {
     els.btnRematch?.addEventListener('click', () => {
       this.hudView.hideMatchSummary();
       this._draftBoard.clear();
+      this._selectedShipId = null;
       this.sessionClient?.requestRematch();
     });
 
@@ -287,6 +288,7 @@ export class AppController {
         nickname: this.currentView?.opponentNickname || '',
       }, this._getNickname());
       this._draftBoard.clear();
+      this._selectedShipId = null;
       this.hudView.setScreen('placement');
       this._renderDraftPlacement();
       this._setMenuBusy(false, '');
@@ -305,7 +307,14 @@ export class AppController {
 
       this._sessionCode = code.toUpperCase();
       await this.sessionClient.connect(this._sessionCode, nickname);
+      this._sessionCode = this.sessionClient.sessionCode || this._sessionCode;
+      this.hudView.renderLobby(this._sessionCode, {
+        joined: Boolean(this.currentView?.opponentJoined),
+        ready: Boolean(this.currentView?.opponentReady),
+        nickname: this.currentView?.opponentNickname || '',
+      }, this._getNickname());
       this._draftBoard.clear();
+      this._selectedShipId = null;
       this.hudView.setScreen('placement');
       this._renderDraftPlacement();
       this._setMenuBusy(false, '');
@@ -317,10 +326,53 @@ export class AppController {
 
   _autoPlaceDraft() {
     this._rules.generateRandomPlacement(this._draftBoard);
+    this._selectedShipId = this._draftBoard.ships.at(-1)?.id ?? null;
     this._renderDraftPlacement();
     if (this.sessionClient) {
       this.sessionClient.submitFleet(this._draftBoard.ships);
     }
+  }
+
+  _rotateSelectedShip() {
+    if (!this._selectedShipId) return;
+    const ship = this._draftBoard.ships.find((s) => s.id === this._selectedShipId);
+    if (!ship) {
+      this._selectedShipId = null;
+      this._renderDraftPlacement();
+      return;
+    }
+
+    const altOrientation =
+      ship.orientation === Orientation.HORIZONTAL ? Orientation.VERTICAL : Orientation.HORIZONTAL;
+    const snapshot = {
+      id: ship.id,
+      size: ship.size,
+      origin: new Coordinate(ship.origin.x, ship.origin.y),
+      orientation: ship.orientation,
+    };
+
+    this._draftBoard.removeShip(ship.id);
+
+    let placed = false;
+    for (let offset = 0; offset < snapshot.size; offset += 1) {
+      const candX = altOrientation === Orientation.HORIZONTAL ? snapshot.origin.x - offset : snapshot.origin.x;
+      const candY = altOrientation === Orientation.VERTICAL ? snapshot.origin.y - offset : snapshot.origin.y;
+      if (candX < 0 || candY < 0) continue;
+      const candOrigin = new Coordinate(candX, candY);
+      const rotated = new Ship(snapshot.id, snapshot.size, candOrigin, altOrientation);
+      if (this._draftBoard.placeShip(rotated, candOrigin, altOrientation)) {
+        placed = true;
+        break;
+      }
+    }
+
+    if (!placed) {
+      const restored = new Ship(snapshot.id, snapshot.size, snapshot.origin, snapshot.orientation);
+      this._draftBoard.placeShip(restored, restored.origin, restored.orientation);
+    }
+
+    this._selectedShipId = snapshot.id;
+    this._syncDraftAfterEdit();
   }
 
   _getRemainingShips() {
@@ -438,27 +490,16 @@ export class AppController {
     const state = this._dragState;
     this._cleanupDragVisuals();
 
-    // Короткий клик по стоящему кораблю — пробуем повернуть его на месте
+    // Короткий клик по стоящему кораблю — выделяем его
     if (state.source === 'board' && !state.moved && state.originalShip) {
-      const altOrientation =
-        state.originalShip.orientation === Orientation.HORIZONTAL
-          ? Orientation.VERTICAL
-          : Orientation.HORIZONTAL;
-      const rotated = new Ship(
+      const restored = new Ship(
         state.originalShip.id,
         state.originalShip.size,
         state.originalShip.origin,
-        altOrientation,
+        state.originalShip.orientation,
       );
-      if (!this._draftBoard.placeShip(rotated, rotated.origin, altOrientation)) {
-        const restored = new Ship(
-          state.originalShip.id,
-          state.originalShip.size,
-          state.originalShip.origin,
-          state.originalShip.orientation,
-        );
-        this._draftBoard.placeShip(restored, restored.origin, restored.orientation);
-      }
+      this._draftBoard.placeShip(restored, restored.origin, restored.orientation);
+      this._selectedShipId = restored.id;
       this._syncDraftAfterEdit();
       return;
     }
@@ -469,7 +510,9 @@ export class AppController {
       this._shipCounter += 1;
       const shipId = state.originalShip ? state.originalShip.id : `ship-${this._shipCounter}`;
       const placed = new Ship(shipId, state.size, origin, state.orientation);
-      if (!this._draftBoard.placeShip(placed, origin, state.orientation) && state.originalShip) {
+      if (this._draftBoard.placeShip(placed, origin, state.orientation)) {
+        this._selectedShipId = placed.id;
+      } else if (state.originalShip) {
         // Если на новую клетку поставить нельзя, возвращаем корабль на прежнее место
         const restored = new Ship(
           state.originalShip.id,
@@ -478,7 +521,11 @@ export class AppController {
           state.originalShip.orientation,
         );
         this._draftBoard.placeShip(restored, restored.origin, restored.orientation);
+        this._selectedShipId = restored.id;
       }
+    } else if (state.originalShip && this._selectedShipId === state.originalShip.id) {
+      // Если корабль снят с поля — выделяем последний оставшийся на поле
+      this._selectedShipId = this._draftBoard.ships.at(-1)?.id ?? null;
     }
     // Если отпустили за пределами сетки — корабль остаётся снятым (возвращён в док)
     this._syncDraftAfterEdit();
@@ -541,17 +588,23 @@ export class AppController {
   _renderDraftPlacement() {
     const grid = this._draftBoard.grid.map((row) => row.map((c) => c.state));
     const remainingShips = this._getRemainingShips();
+    const selectedShip = this._selectedShipId
+      ? this._draftBoard.ships.find((s) => s.id === this._selectedShipId) || null
+      : null;
+    if (!selectedShip) {
+      this._selectedShipId = null;
+    }
     this.hudView.renderPlacementHud({
       ready: Boolean(this.currentView?.selfReady),
       grid,
       remainingShips,
-      orientation: this._placementOrientation,
       selfNickname: this._getNickname(),
+      selectedShipCoords: selectedShip ? selectedShip.getOccupiedCells() : null,
       onDockPointerDown: (e, size) =>
         this._startShipDrag(e, {
           source: 'dock',
           size,
-          orientation: this._placementOrientation,
+          orientation: Orientation.HORIZONTAL,
         }),
       onGridPointerDown: (e, x, y) => this._handleBoardShipPointerDown(e, x, y),
     });
@@ -626,7 +679,8 @@ export class AppController {
 
   async _onStateUpdate(view) {
     this.currentView = view;
-    this.hudView.renderLobby(this._sessionCode, {
+    const code = this._sessionCode || this.sessionClient?.sessionCode || '';
+    this.hudView.renderLobby(code, {
       joined: view.opponentJoined,
       ready: view.opponentReady,
       nickname: view.opponentNickname,
@@ -696,6 +750,7 @@ export class AppController {
     this.currentView = null;
     this._sessionCode = '';
     this._draftBoard.clear();
+    this._selectedShipId = null;
     this.hudView.hideMatchSummary();
     this.hudView.setScreen('menu');
   }

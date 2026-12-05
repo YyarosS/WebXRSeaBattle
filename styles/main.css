@@ -551,6 +551,12 @@ body {
   background-color: var(--color-accent);
 }
 
+.grid-cell--selected {
+  background-color: #9df0e8 !important;
+  border-color: var(--color-light) !important;
+  box-shadow: inset 0 0 0 2px #ffffff, 0 0 6px rgba(218, 255, 244, 0.45);
+}
+
 .grid-cell--preview-valid {
   background-color: #4eb6b5 !important;
   border-color: var(--color-light) !important;

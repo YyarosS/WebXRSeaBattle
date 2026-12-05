@@ -113,13 +113,14 @@ export class HudView {
     ready = false,
     grid = null,
     remainingShips = [],
-    orientation = 'HORIZONTAL',
     selfNickname = '',
+    selectedShipCoords = null,
     onDockPointerDown = null,
     onGridPointerDown = null,
   } = {}) {
     const remaining = remainingShips.length;
     const isReady = ready && remaining === 0;
+    const hasSelectedShip = Boolean(selectedShipCoords && selectedShipCoords.length > 0);
 
     if (this.els.placementSelfName && selfNickname) {
       this.els.placementSelfName.textContent = selfNickname;
@@ -135,9 +136,7 @@ export class HudView {
     }
     if (this.els.btnAutoPlace) this.els.btnAutoPlace.disabled = ready;
     if (this.els.btnRotateShip) {
-      this.els.btnRotateShip.disabled = ready;
-      this.els.btnRotateShip.textContent =
-        orientation === 'HORIZONTAL' ? 'Повернуть: Гориз.' : 'Повернуть: Вертик.';
+      this.els.btnRotateShip.disabled = ready || !hasSelectedShip;
     }
     if (this.els.btnClearBoard) this.els.btnClearBoard.disabled = ready;
 
@@ -152,7 +151,12 @@ export class HudView {
     }
 
     if (this.els.placementGrid && grid) {
-      this._renderPlacementGrid(this.els.placementGrid, grid, ready ? null : onGridPointerDown);
+      this._renderPlacementGrid(
+        this.els.placementGrid,
+        grid,
+        ready ? null : onGridPointerDown,
+        ready ? null : selectedShipCoords,
+      );
     }
 
     if (this.els.placementDock) {
@@ -160,8 +164,11 @@ export class HudView {
     }
   }
 
-  _renderPlacementGrid(container, grid, onCellPointerDown) {
+  _renderPlacementGrid(container, grid, onCellPointerDown, selectedShipCoords = null) {
     container.innerHTML = '';
+    const selectedSet = new Set(
+      (selectedShipCoords || []).map((c) => `${c.x},${c.y}`),
+    );
     for (let y = 0; y < grid.length; y += 1) {
       for (let x = 0; x < grid[y].length; x += 1) {
         const state = grid[y][x];
@@ -172,6 +179,9 @@ export class HudView {
         cell.dataset.x = String(x);
         cell.dataset.y = String(y);
         cell.setAttribute('aria-label', `Клетка ${x + 1}, ${y + 1}`);
+        if (selectedSet.has(`${x},${y}`)) {
+          cell.classList.add('grid-cell--selected');
+        }
         if (onCellPointerDown && state === CellState.SHIP) {
           cell.classList.add('grid-cell--draggable');
           cell.addEventListener('pointerdown', (e) => onCellPointerDown(e, x, y));
