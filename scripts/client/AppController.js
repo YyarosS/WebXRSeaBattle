@@ -248,6 +248,11 @@ export class AppController {
     window.addEventListener('beforeunload', () => {
       this.sessionClient?.notifyLeaving();
     });
+    window.addEventListener('pagehide', (e) => {
+      if (!e?.persisted) {
+        this.sessionClient?.notifyLeaving();
+      }
+    });
     els.shareBtnDiscord?.addEventListener('click', async () => {
       const { inviteUrl, shareText } = this._buildSharePayload();
       const copied = await this._copyText(`${shareText}\n${inviteUrl}`).catch(() => false);
@@ -381,27 +386,39 @@ export class AppController {
     if (this._connecting) return;
     this._connecting = true;
     this._setMenuBusy(true, 'Создание комнаты...');
+    let client = null;
     try {
+      if (this.sessionClient) {
+        this.sessionClient.disconnect({ notifyPeer: false });
+        this.sessionClient = null;
+      }
+      this.currentView = null;
       const transport = this._createTransport();
       const hostSession = new HostGameSession({ transport, historyRepo: this.historyRepo });
-      this.sessionClient = new LocalHostClientAdapter(hostSession);
+      client = new LocalHostClientAdapter(hostSession);
+      this.sessionClient = client;
       this._attachClientCallbacks();
 
-      const codeObj = await this.sessionClient.connect('', nickname);
+      const codeObj = await client.connect('', nickname);
+      if (this.sessionClient !== client) return;
       this._sessionCode = codeObj.value;
       this.hudView.renderLobby(this._sessionCode, {
         joined: Boolean(this.currentView?.opponentJoined),
         ready: Boolean(this.currentView?.opponentReady),
         nickname: this.currentView?.opponentNickname || '',
-      }, this._getNickname());
+      }, nickname || this._getNickname());
       this._draftBoard.clear();
       this._selectedShipId = null;
       this.hudView.setScreen('placement');
       this._renderDraftPlacement();
       this._setMenuBusy(false, '');
     } catch (err) {
-      this.sessionClient?.disconnect({ notifyPeer: false });
-      this.sessionClient = null;
+      if (this.sessionClient === client) {
+        this.sessionClient?.disconnect({ notifyPeer: false });
+        this.sessionClient = null;
+        this.currentView = null;
+        this._sessionCode = '';
+      }
       this._setMenuBusy(false, err?.message || 'Не удалось создать комнату.');
     } finally {
       this._connecting = false;
@@ -411,20 +428,29 @@ export class AppController {
   async joinAsGuest(code, nickname) {
     if (this._connecting) return;
     this._connecting = true;
-    this._setMenuBusy(true, `Подключение к комнате ${code}...`);
+    const normalizedCode = String(code || '').trim().toUpperCase();
+    this._setMenuBusy(true, `Подключение к комнате ${normalizedCode}...`);
+    let client = null;
     try {
+      if (this.sessionClient) {
+        this.sessionClient.disconnect({ notifyPeer: false });
+        this.sessionClient = null;
+      }
+      this.currentView = null;
       const transport = this._createTransport();
-      this.sessionClient = new PeerSessionClient(transport, this.historyRepo);
+      client = new PeerSessionClient(transport, this.historyRepo);
+      this.sessionClient = client;
       this._attachClientCallbacks();
 
-      this._sessionCode = String(code || '').trim().toUpperCase();
-      await this.sessionClient.connect(this._sessionCode, nickname);
-      this._sessionCode = this.sessionClient.sessionCode || this._sessionCode;
+      this._sessionCode = normalizedCode;
+      await client.connect(this._sessionCode, nickname);
+      if (this.sessionClient !== client) return;
+      this._sessionCode = client.sessionCode || this._sessionCode;
       this.hudView.renderLobby(this._sessionCode, {
         joined: Boolean(this.currentView?.opponentJoined),
         ready: Boolean(this.currentView?.opponentReady),
         nickname: this.currentView?.opponentNickname || '',
-      }, this._getNickname());
+      }, nickname || this._getNickname());
       if (!this.currentView || this.currentView.phase === GamePhase.PLACEMENT) {
         this._draftBoard.clear();
         this._selectedShipId = null;
@@ -433,8 +459,12 @@ export class AppController {
       }
       this._setMenuBusy(false, '');
     } catch (err) {
-      this.sessionClient?.disconnect({ notifyPeer: false });
-      this.sessionClient = null;
+      if (this.sessionClient === client) {
+        this.sessionClient?.disconnect({ notifyPeer: false });
+        this.sessionClient = null;
+        this.currentView = null;
+        this._sessionCode = '';
+      }
       this._setMenuBusy(false, err?.message || 'Не удалось подключиться к комнате.');
     } finally {
       this._connecting = false;

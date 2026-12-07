@@ -81,6 +81,7 @@ export class PeerJsTransport extends IPeerTransport {
     this._pendingQueues = new Map();
     this._messageHandlers = [];
     this._disconnectHandlers = [];
+    this._abortPending = null;
   }
 
   _requirePeerCtor() {
@@ -95,20 +96,26 @@ export class PeerJsTransport extends IPeerTransport {
     if (!conn || conn.__bound) return;
     conn.__bound = true;
     const prev = this.connections.get(conn.peer);
+    // Сначала регистрируем новое соединение, и только затем закрываем старое,
+    // чтобы синхронное событие close на старом соединении не удалило новое
+    this.connections.set(conn.peer, conn);
     if (prev && prev !== conn) {
       try { prev.close(); } catch { /* ignore */ }
     }
-    this.connections.set(conn.peer, conn);
 
     const flushQueue = () => {
       const queue = this._pendingQueues.get(conn.peer);
       if (!queue || queue.length === 0) return;
       while (queue.length > 0 && conn.open) {
         try {
-          conn.send(queue.shift());
+          conn.send(queue[0]);
+          queue.shift();
         } catch {
           break;
         }
+      }
+      if (queue.length === 0) {
+        this._pendingQueues.delete(conn.peer);
       }
     };
 
@@ -136,6 +143,9 @@ export class PeerJsTransport extends IPeerTransport {
   }
 
   host(peerId, timeoutMs = 12000) {
+    if (!isValidPeerId(peerId)) {
+      return Promise.reject(new Error('Некорректный идентификатор комнаты.'));
+    }
     const PeerCtor = this._requirePeerCtor();
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -143,7 +153,14 @@ export class PeerJsTransport extends IPeerTransport {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        if (this._abortPending === abort) {
+          this._abortPending = null;
+        }
         fn(arg);
+      };
+
+      const abort = () => {
+        done(reject, new Error('Создание комнаты отменено.'));
       };
 
       const timer = setTimeout(() => {
@@ -152,22 +169,31 @@ export class PeerJsTransport extends IPeerTransport {
       }, timeoutMs);
 
       this._teardownPeer();
-      this.peer = new PeerCtor(peerId, this.peerOptions);
-      this.peer.on('open', () => done(resolve));
-      this.peer.on('error', (err) => {
-        if (!settled) {
+      this._abortPending = abort;
+      const peer = new PeerCtor(peerId, this.peerOptions);
+      this.peer = peer;
+      peer.on('open', () => {
+        if (settled || this.peer !== peer) return;
+        done(resolve);
+      });
+      peer.on('error', (err) => {
+        if (!settled && this.peer === peer) {
           this._teardownPeer();
           done(reject, new Error(formatPeerError(err, 'host')));
         }
       });
       // Подписываемся на data СРАЗУ при входящем соединении, чтобы не потерять первый JOIN_REQUEST
-      this.peer.on('connection', (conn) => {
+      peer.on('connection', (conn) => {
+        if (this.peer !== peer) return;
         this._bindConnection(conn);
       });
     });
   }
 
   connect(peerId, timeoutMs = 12000) {
+    if (!isValidPeerId(peerId)) {
+      return Promise.reject(new Error('Некорректный код комнаты.'));
+    }
     const PeerCtor = this._requirePeerCtor();
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -175,7 +201,14 @@ export class PeerJsTransport extends IPeerTransport {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        if (this._abortPending === abort) {
+          this._abortPending = null;
+        }
         fn(arg);
+      };
+
+      const abort = () => {
+        done(reject, new Error('Подключение к комнате отменено.'));
       };
 
       const timer = setTimeout(() => {
@@ -184,21 +217,30 @@ export class PeerJsTransport extends IPeerTransport {
       }, timeoutMs);
 
       this._teardownPeer();
-      this.peer = new PeerCtor(undefined, this.peerOptions);
-      this.peer.on('error', (err) => {
-        if (!settled) {
+      this._abortPending = abort;
+      const peer = new PeerCtor(undefined, this.peerOptions);
+      this.peer = peer;
+      peer.on('error', (err) => {
+        if (!settled && this.peer === peer) {
           this._teardownPeer();
           done(reject, new Error(formatPeerError(err, 'connect')));
         }
       });
-      this.peer.on('open', () => {
-        const conn = this.peer.connect(peerId, { reliable: true });
+      peer.on('open', () => {
+        if (settled || this.peer !== peer) return;
+        const conn = peer.connect(peerId, { reliable: true });
         this._bindConnection(conn);
         if (conn.open) {
           done(resolve);
         } else {
           conn.on('open', () => done(resolve));
         }
+        conn.on('close', () => {
+          if (!settled) {
+            this._teardownPeer();
+            done(reject, new Error('Соединение с комнатой было закрыто.'));
+          }
+        });
         conn.on('error', (err) => {
           if (!settled) {
             this._teardownPeer();
@@ -262,7 +304,10 @@ export class PeerJsTransport extends IPeerTransport {
   close() {
     this._messageHandlers = [];
     this._disconnectHandlers = [];
+    const abort = this._abortPending;
+    this._abortPending = null;
     this._teardownPeer({ delayMs: 150 });
+    if (abort) abort();
   }
 }
 
@@ -299,18 +344,28 @@ export class BroadcastChannelTransport extends IPeerTransport {
   }
 
   async host(peerId) {
+    if (!isValidPeerId(peerId)) {
+      throw new Error('Некорректный идентификатор комнаты');
+    }
     this._open(peerId);
   }
 
   async connect(peerId) {
+    if (!isValidPeerId(peerId)) {
+      throw new Error('Некорректный код комнаты');
+    }
     const guestId = `guest-${randomIdToken(8)}`;
     this._open(guestId);
     this._remotePeerId = peerId;
   }
 
   send(peerId, msg) {
-    if (!this.channel) return;
-    this.channel.postMessage({ from: this._localPeerId, to: peerId, msg });
+    if (!this.channel || !isValidPeerId(peerId)) return;
+    try {
+      this.channel.postMessage({ from: this._localPeerId, to: peerId, msg });
+    } catch {
+      // Игнорируем отправку в закрытый канал
+    }
   }
 
   onMessage(cb) {
@@ -356,6 +411,7 @@ export class MqttRelayTransport extends IPeerTransport {
     this._disconnectHandlers = [];
     this._reconnectHandlers = [];
     this._wakeHandler = null;
+    this._abortConnect = null;
   }
 
   _requireMqtt() {
@@ -406,7 +462,8 @@ export class MqttRelayTransport extends IPeerTransport {
     const mqttLib = this._requireMqtt();
     return new Promise((resolve, reject) => {
       let settled = false;
-      const clientId = `sb_${localPeerId}_${randomIdToken(8)}`;
+      // Компактный clientId <= 23 символов совместим со всеми версиями MQTT-брокеров (3.1 / 3.1.1 / 5.0)
+      const clientId = `sb_${randomIdToken(16)}`;
       const inboxTopic = `${MQTT_TOPIC_PREFIX}${localPeerId}`;
       const client = mqttLib.connect(brokerUrl, {
         clientId,
@@ -420,8 +477,18 @@ export class MqttRelayTransport extends IPeerTransport {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        if (this._abortConnect === abort) {
+          this._abortConnect = null;
+        }
         fn(arg);
       };
+
+      const abort = () => {
+        client.__closed = true;
+        try { client.end(true); } catch { /* ignore */ }
+        done(reject, new Error('Подключение отменено'));
+      };
+      this._abortConnect = abort;
 
       const timer = setTimeout(() => {
         client.__closed = true;
@@ -430,7 +497,7 @@ export class MqttRelayTransport extends IPeerTransport {
       }, timeoutMs);
 
       client.on('message', (_topic, payloadBuf) => {
-        if (client.__closed || (this.client && this.client !== client)) return;
+        if (this._closed || client.__closed || (this.client && this.client !== client)) return;
         try {
           const text = typeof payloadBuf === 'string' ? payloadBuf : payloadBuf.toString();
           const envelope = JSON.parse(text);
@@ -482,7 +549,14 @@ export class MqttRelayTransport extends IPeerTransport {
     const prev = this.client;
     prev.__closed = true;
     this.client = null;
-    try { prev.end(true); } catch { /* ignore */ }
+    try {
+      prev.end(false);
+      setTimeout(() => {
+        try { prev.end(true); } catch { /* ignore */ }
+      }, 300);
+    } catch {
+      try { prev.end(true); } catch { /* ignore */ }
+    }
   }
 
   async _open(localPeerId, startBrokerIndex = 0) {
@@ -491,6 +565,7 @@ export class MqttRelayTransport extends IPeerTransport {
     }
     this._closed = false;
     this._localPeerId = localPeerId;
+    this._outbox = [];
     this._disconnectCurrentClient();
 
     let lastErr = null;
@@ -515,6 +590,7 @@ export class MqttRelayTransport extends IPeerTransport {
     if (this._closed) return;
 
     if (!this.client) {
+      this._activeBrokerIndex = -1;
       throw new Error(
         `Не удалось подключиться к сетевому серверу (${lastErr?.message || 'нет ответа'}). Проверьте интернет или включите «Локальный режим».`,
       );
@@ -554,8 +630,12 @@ export class MqttRelayTransport extends IPeerTransport {
     const topic = `${MQTT_TOPIC_PREFIX}${peerId}`;
     const payload = JSON.stringify({ from: this._localPeerId, msg });
     if (this.client && this.client.connected) {
-      this.client.publish(topic, payload, { qos: 1 });
-      return;
+      try {
+        this.client.publish(topic, payload, { qos: 1 });
+        return;
+      } catch {
+        // Если канал разорвался прямо в момент отправки — буферизуем
+      }
     }
     if (this._outbox.length < MAX_PENDING_QUEUE) {
       this._outbox.push({ topic, payload });
@@ -579,11 +659,15 @@ export class MqttRelayTransport extends IPeerTransport {
 
   close() {
     this._closed = true;
+    this._activeBrokerIndex = -1;
     this._unbindWakeListeners();
     this._outbox = [];
     this._messageHandlers = [];
     this._disconnectHandlers = [];
     this._reconnectHandlers = [];
+    const abort = this._abortConnect;
+    this._abortConnect = null;
+    if (abort) abort();
     if (this.client) {
       const client = this.client;
       client.__closed = true;

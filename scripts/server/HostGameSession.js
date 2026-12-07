@@ -60,14 +60,12 @@ export class HostGameSession {
     this.engine.players.delete(playerId);
 
     const host = this.engine.getPlayer(this.hostPlayerId);
-    if (host) {
-      if (this.engine.phase === GamePhase.BATTLE || this.engine.phase === GamePhase.FINISHED) {
-        host.reset();
-      } else {
-        host.isReady = false;
-      }
+    if (this.engine.phase === GamePhase.BATTLE) {
+      host?.reset();
+      this.engine.startPlacement();
+    } else if (this.engine.phase === GamePhase.PLACEMENT && host) {
+      host.isReady = false;
     }
-    this.engine.startPlacement();
     this.synchronizer.notifyLocalOpponentLeft(this.hostPlayerId, { nickname });
     this.synchronizer.broadcastState(this.engine, this.accessPolicy, this.connectedPeers);
   }
@@ -76,14 +74,22 @@ export class HostGameSession {
     if (typeof peerId !== 'string' || !peerId.trim()) return null;
     const guestId = 'guest';
     const prevPeerId = this.connectedPeers.get(guestId);
+    const inLobbyOrPlacement =
+      this.engine.phase === GamePhase.LOBBY || this.engine.phase === GamePhase.PLACEMENT;
+
     if (prevPeerId && prevPeerId !== peerId) {
+      // Во время боя или на экране итогов не допускаем подмену активного соперника
+      if (!inLobbyOrPlacement) return null;
+      // В лобби/расстановке разрешаем переподключение гостя с новым peerId
+      this._peerToPlayer.delete(prevPeerId);
+      const existingGuest = this.engine.getPlayer(guestId);
+      if (existingGuest) {
+        existingGuest.ownBoard.clear();
+        existingGuest.isReady = false;
+      }
+    } else if (!prevPeerId && !inLobbyOrPlacement) {
       return null;
     }
-    if (!prevPeerId && this.engine.phase !== GamePhase.LOBBY && this.engine.phase !== GamePhase.PLACEMENT) {
-      return null;
-    }
-    this.connectedPeers.set(guestId, peerId);
-    this._peerToPlayer.set(peerId, guestId);
 
     const sanitizedNick = String(nick ?? '').trim().slice(0, 32) || 'Соперник';
     if (!this.engine.getPlayer(guestId)) {
@@ -92,6 +98,9 @@ export class HostGameSession {
     } else {
       this.engine.getPlayer(guestId).nickname = sanitizedNick;
     }
+
+    this.connectedPeers.set(guestId, peerId);
+    this._peerToPlayer.set(peerId, guestId);
 
     if (this.engine.phase === GamePhase.LOBBY) {
       this.engine.startPlacement();
@@ -129,7 +138,9 @@ export class HostGameSession {
         }
         break;
       case MessageType.SHOT_COMMAND:
-        if (playerId && msg.payload?.coord) this.handleShotCommand(playerId, msg.payload.coord);
+        if (playerId && msg.payload?.coord) {
+          this.handleShotCommand(playerId, msg.payload.coord).catch(() => {});
+        }
         break;
       case MessageType.REMATCH_REQUEST:
         if (playerId) this.handleRematchRequest(playerId);
@@ -143,20 +154,42 @@ export class HostGameSession {
   }
 
   async createSession(hostNick = 'Капитан') {
-    this.sessionCode = this.codeGenerator.generate();
-    this.synchronizer.setSessionCode(this.sessionCode.value);
-    await this.transport.host(this.sessionCode.toPeerId());
+    this.connectedPeers.clear();
+    this._peerToPlayer.clear();
+    this._rematchVotes.clear();
 
     const sanitizedHostNick = String(hostNick ?? '').trim().slice(0, 32) || 'Капитан';
     this.engine.registerPlayer(this.hostPlayerId, sanitizedHostNick, PlayerRole.HOST);
     this.engine.startPlacement();
+
+    const code = this.codeGenerator.generate();
+    this.sessionCode = code;
+    this.synchronizer.setSessionCode(code.value);
+    try {
+      await this.transport.host(code.toPeerId());
+    } catch (err) {
+      this.sessionCode = null;
+      this.synchronizer.setSessionCode('');
+      this.engine.players.delete(this.hostPlayerId);
+      throw err;
+    }
+
     this.synchronizer.broadcastState(this.engine, this.accessPolicy, this.connectedPeers);
     return this.sessionCode;
   }
 
   handleGuestJoin(peerId, nick = 'Соперник') {
     const guestId = this._ensureGuestRegistered(peerId, nick);
-    if (!guestId) return false;
+    if (!guestId) {
+      if (typeof peerId === 'string' && peerId.trim()) {
+        const reason =
+          this.engine.phase === GamePhase.BATTLE || this.engine.phase === GamePhase.FINISHED
+            ? 'Игра в этой комнате уже началась.'
+            : 'Не удалось подключиться к комнате.';
+        this.synchronizer.sendJoinRejected(peerId, reason);
+      }
+      return false;
+    }
     this.synchronizer.broadcastState(this.engine, this.accessPolicy, this.connectedPeers);
     return true;
   }

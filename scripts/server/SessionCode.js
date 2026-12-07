@@ -7,6 +7,7 @@ export class SessionCode {
 
   toPeerId() {
     const safe = this.value.replace(/[^A-Z0-9_-]/g, '');
+    if (!safe) return '';
     return `${PEER_PREFIX}${safe}`;
   }
 

@@ -318,6 +318,69 @@ describe('IGameSessionClient, LocalHostClientAdapter & PeerSessionClient', () =>
     client.disconnect({ notifyPeer: true });
     assert.equal(transport.closed, true);
   });
+
+  it('PeerSessionClient validates session code, handles JOIN_REJECTED immediately, and ignores foreign sessionCode messages', async () => {
+    const transport = new MockTransport();
+    let brokerSwitches = 0;
+    transport.switchToNextBroker = async () => {
+      brokerSwitches += 1;
+      return false;
+    };
+    const client = new PeerSessionClient(transport);
+
+    // Invalid (Cyrillic / empty) code is rejected immediately without network calls
+    await assert.rejects(() => client.connect('АБВГДЕ', 'Guest'), /Некорректный код комнаты/);
+    await assert.rejects(() => client.connect('   ', 'Guest'), /Некорректный код комнаты/);
+
+    // JOIN_REJECTED from host aborts handshake immediately without switching brokers
+    const origSend = transport.send.bind(transport);
+    transport.send = (peerId, msg) => {
+      origSend(peerId, msg);
+      if (msg.type === MessageType.JOIN_REQUEST) {
+        queueMicrotask(() => {
+          transport.emitMessage(peerId, {
+            type: MessageType.JOIN_REJECTED,
+            sessionCode: 'ABC234',
+            payload: { reason: 'Игра в этой комнате уже началась.' },
+          });
+        });
+      }
+    };
+    await assert.rejects(
+      () => client.connect('ABC234', 'Guest'),
+      /Игра в этой комнате уже началась/,
+    );
+    assert.equal(brokerSwitches, 0);
+
+    // Foreign sessionCode snapshots must be ignored
+    const transport2 = new MockTransport();
+    const client2 = new PeerSessionClient(transport2);
+    const states = [];
+    client2.onStateUpdate((v) => states.push(v));
+    await client2.connect('ABC234', 'Guest');
+    await client2._handleMessage({
+      type: MessageType.STATE_SNAPSHOT,
+      sessionCode: 'ZZZZ99',
+      payload: { view: { stateVersion: 1, phase: GamePhase.PLACEMENT } },
+    });
+    assert.equal(states.length, 0);
+
+    await client2._handleMessage({
+      type: MessageType.STATE_SNAPSHOT,
+      sessionCode: 'ABC234',
+      payload: { view: { stateVersion: 1, phase: GamePhase.PLACEMENT } },
+    });
+    assert.equal(states.length, 1);
+
+    // Messages arriving after disconnect() must be ignored
+    client2.disconnect({ notifyPeer: false });
+    await client2._handleMessage({
+      type: MessageType.STATE_SNAPSHOT,
+      sessionCode: 'ABC234',
+      payload: { view: { stateVersion: 2, phase: GamePhase.BATTLE } },
+    });
+    assert.equal(states.length, 1);
+  });
 });
 
 describe('GridRaycaster', () => {

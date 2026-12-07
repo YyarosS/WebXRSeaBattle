@@ -91,6 +91,18 @@ export class StateSynchronizer {
     this.transport.send(peerId, msg);
   }
 
+  sendJoinRejected(peerId, reason = '') {
+    if (!peerId || !this.transport) return;
+    const msg = new ProtocolMessage({
+      type: MessageType.JOIN_REJECTED,
+      sessionCode: this.sessionCode,
+      senderId: 'host',
+      stateVersion: this.stateVersion,
+      payload: { reason },
+    });
+    this.transport.send(peerId, msg);
+  }
+
   notifyLocalOpponentLeft(playerId, info = {}) {
     const local = this._localListeners.get(playerId);
     if (local && local.onOpponentLeft) {
