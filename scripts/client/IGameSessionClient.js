@@ -71,6 +71,9 @@ export class LocalHostClientAdapter extends IGameSessionClient {
   }
 
   disconnect(options = {}) {
+    this._stateListeners = [];
+    this._finishListeners = [];
+    this._opponentLeftListeners = [];
     this.hostSession.closeSession(options);
   }
 }
@@ -379,6 +382,9 @@ export class PeerSessionClient extends IGameSessionClient {
       clearInterval(this._joinRetryTimer);
       this._joinRetryTimer = null;
     }
+    this._stateListeners = [];
+    this._finishListeners = [];
+    this._opponentLeftListeners = [];
     if (notifyPeer) {
       this.notifyLeaving();
     }

@@ -350,12 +350,21 @@ export class AppController {
   }
 
   _attachClientCallbacks() {
-    this.sessionClient.onStateUpdate((view) => this._onStateUpdate(view));
-    this.sessionClient.onMatchFinished((summary) => {
+    const client = this.sessionClient;
+    if (!client) return;
+    client.onStateUpdate((view) => {
+      if (this.sessionClient !== client) return;
+      this._onStateUpdate(view);
+    });
+    client.onMatchFinished((summary) => {
+      if (this.sessionClient !== client) return;
       this.hudView.renderMatchSummary(summary);
       this._refreshHistoryVisibility();
     });
-    this.sessionClient.onOpponentLeft((info) => this._handleOpponentLeft(info));
+    client.onOpponentLeft((info) => {
+      if (this.sessionClient !== client) return;
+      this._handleOpponentLeft(info);
+    });
   }
 
   _handleOpponentLeft(info = {}) {

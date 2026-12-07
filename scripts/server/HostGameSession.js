@@ -268,6 +268,7 @@ export class HostGameSession {
     if (notifyPeer) {
       this.notifyPeersHostLeft();
     }
+    this.synchronizer.clearLocalListeners();
     this.transport.close();
     this.connectedPeers.clear();
     this._peerToPlayer.clear();

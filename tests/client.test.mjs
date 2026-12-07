@@ -871,6 +871,15 @@ describe('AppController', () => {
       });
       assert.equal(hostSession.engine.phase, GamePhase.BATTLE);
       assert.equal(app.currentView.phase, GamePhase.BATTLE);
+
+      // Guest leaves -> host returns to menu and MUST NOT be bounced back to placement by trailing broadcastState
+      transport.emitMessage('guest-peer', {
+        type: MessageType.PLAYER_LEFT,
+        payload: { nickname: 'Guest' },
+      });
+      assert.equal(app.sessionClient, null);
+      assert.equal(app.hudView.currentScreen, 'menu');
+      assert.equal(app.hudView.els.noticeModal.classList.contains('hidden'), false);
     } finally {
       globalThis.document = prevDoc;
       globalThis.window = prevWin;
