@@ -17,6 +17,14 @@ export class StateSynchronizer {
     this._localListeners.set(playerId, handlers);
   }
 
+  unregisterLocalListener(playerId) {
+    this._localListeners.delete(playerId);
+  }
+
+  clearLocalListeners() {
+    this._localListeners.clear();
+  }
+
   nextVersion() {
     this.stateVersion += 1;
     return this.stateVersion;
