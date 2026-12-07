@@ -87,6 +87,10 @@ describe('SessionCode & SessionCodeGenerator', () => {
     assert.equal(gen.validate(generated.value), true);
     assert.equal(gen.validate('O0I1L2'), false);
     assert.equal(gen.validate('AB2'), false);
+
+    // Non-ASCII / empty codes must not produce a bare prefix peerId
+    assert.equal(new SessionCode('   ').toPeerId(), '');
+    assert.equal(new SessionCode('АБВГДЕ').toPeerId(), '');
   });
 });
 
@@ -135,11 +139,11 @@ describe('IPeerTransport implementations', () => {
     conn1.emit('data', { hello: 1 });
     assert.equal(received.length, 1);
 
-    // Replace with newer connection for same peer
+    // Replace with newer connection for same peer whose prev.close() synchronously emits close
+    conn1.close = function () { this.emit('close'); };
     const conn2 = makeMockConn('p1', true);
     t._bindConnection(conn2);
-    // Old conn1 closes -> must NOT remove conn2 or emit disconnect
-    conn1.emit('close');
+    // Sync close on conn1 during replacement must NOT remove conn2 or emit disconnect
     assert.equal(t.connections.get('p1'), conn2);
     assert.equal(disconnected.length, 0);
 
@@ -182,9 +186,11 @@ describe('IPeerTransport implementations', () => {
     };
 
     const prevWin = globalThis.window;
+    let capturedClientId = '';
     globalThis.window = {
       mqtt: {
-        connect() {
+        connect(_url, opts) {
+          capturedClientId = opts?.clientId || '';
           queueMicrotask(() => mockClient.emit('connect'));
           return mockClient;
         },
@@ -192,6 +198,7 @@ describe('IPeerTransport implementations', () => {
     };
     try {
       await t.host('host-peer');
+      assert.ok(capturedClientId.length > 0 && capturedClientId.length <= 23);
       t.send('guest-peer', { type: 'PING' });
       assert.equal(mockClient.published.length, 1);
       assert.equal(received.length, 1);
@@ -365,5 +372,36 @@ describe('HostGameSession', () => {
 
     session.closeSession({ notifyPeer: false });
     assert.equal(transport.closed, true);
+  });
+
+  it('rejects third-party peer during BATTLE with JOIN_REJECTED while allowing same peer reconnect, and cleans up on failed createSession', async () => {
+    const transport = new MockTransport();
+    const session = new HostGameSession({ transport });
+    await session.createSession('HostNick');
+
+    assert.equal(session.handleGuestJoin('peer-1', 'Guest1'), true);
+    assert.equal(session.handleFleetSubmit('host', makeValidFleet()), true);
+    assert.equal(session.handleFleetSubmit('guest', makeValidFleet()), true);
+    assert.equal(session.handleReadyToggle('host', true), true);
+    assert.equal(session.handleReadyToggle('guest', true), true);
+    assert.equal(session.engine.phase, GamePhase.BATTLE);
+
+    // Same peer reconnecting during BATTLE succeeds and receives fresh snapshot
+    assert.equal(session.handleGuestJoin('peer-1', 'Guest1'), true);
+
+    // Different peer trying to join during BATTLE is rejected with JOIN_REJECTED
+    const sentBefore = transport.sent.length;
+    assert.equal(session.handleGuestJoin('intruder-peer', 'Intruder'), false);
+    const rejected = transport.sent.slice(sentBefore).find((m) => m.peerId === 'intruder-peer');
+    assert.ok(rejected);
+    assert.equal(rejected.msg.type, MessageType.JOIN_REJECTED);
+
+    // Failed transport.host() cleans up session state
+    const failingTransport = new MockTransport();
+    failingTransport.host = async () => { throw new Error('network down'); };
+    const failedSession = new HostGameSession({ transport: failingTransport });
+    await assert.rejects(() => failedSession.createSession('Host'), /network down/);
+    assert.equal(failedSession.sessionCode, null);
+    assert.equal(failedSession.engine.getPlayer('host'), null);
   });
 });

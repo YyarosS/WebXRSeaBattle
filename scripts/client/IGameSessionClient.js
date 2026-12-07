@@ -95,6 +95,8 @@ export class PeerSessionClient extends IGameSessionClient {
     this._opponentLeftNotified = false;
     this._joinRetryTimer = null;
     this._handshakeResolver = null;
+    this._handshakeRejecter = null;
+    this._cancelHandshake = null;
 
     this.transport.onMessage((_peerId, msg) => this._handleMessage(msg));
     this.transport.onDisconnect(() => {
@@ -111,29 +113,43 @@ export class PeerSessionClient extends IGameSessionClient {
     }
   }
 
-  _waitForHostSnapshot(nick, timeoutMs = 3600) {
+  _waitForHostSnapshot(nick, timeoutMs = 5500) {
     if (this._localDisconnect) return Promise.resolve(false);
     if (this._lastStateVersion > 0) return Promise.resolve(true);
 
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       let settled = false;
-      const finish = (ok) => {
-        if (settled) return;
-        settled = true;
+      const cleanup = () => {
         clearTimeout(timer);
         clearInterval(retryTimer);
         if (this._handshakeResolver === onSnapshot) {
           this._handshakeResolver = null;
         }
+        if (this._handshakeRejecter === onRejected) {
+          this._handshakeRejecter = null;
+        }
         if (this._cancelHandshake === cancel) {
           this._cancelHandshake = null;
         }
+      };
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
         resolve(ok);
+      };
+      const fail = (err) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
       };
 
       const onSnapshot = () => finish(true);
+      const onRejected = (reason) => fail(new Error(reason || 'Хост отклонил подключение к комнате.'));
       const cancel = () => finish(false);
       this._handshakeResolver = onSnapshot;
+      this._handshakeRejecter = onRejected;
       this._cancelHandshake = cancel;
 
       this._send(MessageType.JOIN_REQUEST, { nickname: nick });
@@ -147,7 +163,7 @@ export class PeerSessionClient extends IGameSessionClient {
           return;
         }
         this._send(MessageType.JOIN_REQUEST, { nickname: nick });
-      }, 900);
+      }, 1000);
 
       const timer = setTimeout(() => finish(false), timeoutMs);
     });
@@ -155,8 +171,12 @@ export class PeerSessionClient extends IGameSessionClient {
 
   async connect(code, nick) {
     const sessionCode = code instanceof SessionCode ? code : new SessionCode(code);
+    const hostPeerId = sessionCode.toPeerId();
+    if (!sessionCode.value || !hostPeerId) {
+      throw new Error('Некорректный код комнаты. Используйте латинские буквы и цифры.');
+    }
     this.sessionCode = sessionCode.value;
-    this.hostPeerId = sessionCode.toPeerId();
+    this.hostPeerId = hostPeerId;
     this._nickname = nick || '';
     this._lastStateVersion = 0;
     this._lastFinishedVersion = -1;
@@ -171,14 +191,25 @@ export class PeerSessionClient extends IGameSessionClient {
     if (this._localDisconnect) return;
 
     if (typeof this.transport.switchToNextBroker === 'function') {
-      let joined = await this._waitForHostSnapshot(this._nickname, 3600);
-      while (!joined && !this._localDisconnect) {
-        const switched = await this.transport.switchToNextBroker();
-        if (!switched || this._localDisconnect) break;
-        joined = await this._waitForHostSnapshot(this._nickname, 3600);
+      let joined = false;
+      try {
+        joined = await this._waitForHostSnapshot(this._nickname, 5500);
+        while (!joined && !this._localDisconnect) {
+          // Уведомляем хоста на текущем брокере, прежде чем переключиться на следующий,
+          // чтобы не оставлять на хосте «призрачное» подключение при односторонней задержке
+          this.notifyLeaving();
+          const switched = await this.transport.switchToNextBroker();
+          if (!switched || this._localDisconnect) break;
+          joined = await this._waitForHostSnapshot(this._nickname, 5500);
+        }
+      } catch (err) {
+        this._localDisconnect = true;
+        this.transport.close();
+        throw err;
       }
       if (this._localDisconnect) return;
       if (!joined) {
+        this.notifyLeaving();
         this._localDisconnect = true;
         this.transport.close();
         throw new Error('Комната не найдена или хост не отвечает. Проверьте код и убедитесь, что хост в сети.');
@@ -202,6 +233,7 @@ export class PeerSessionClient extends IGameSessionClient {
   }
 
   _send(type, payload = {}) {
+    if (!this.hostPeerId) return;
     const msg = new ProtocolMessage({
       type,
       sessionCode: this.sessionCode,
@@ -213,10 +245,17 @@ export class PeerSessionClient extends IGameSessionClient {
   }
 
   async _handleMessage(msg) {
-    if (!msg || !msg.type) return;
+    if (this._localDisconnect || !msg || typeof msg !== 'object' || !msg.type) return;
+    if (
+      this.sessionCode &&
+      msg.sessionCode &&
+      String(msg.sessionCode).trim().toUpperCase() !== this.sessionCode
+    ) {
+      return;
+    }
     if (msg.type === MessageType.STATE_SNAPSHOT && msg.payload?.view) {
       const view = msg.payload.view;
-      if (view.stateVersion > this._lastStateVersion) {
+      if (typeof view.stateVersion === 'number' && view.stateVersion > this._lastStateVersion) {
         this._lastStateVersion = view.stateVersion;
         if (this._joinRetryTimer) {
           clearInterval(this._joinRetryTimer);
@@ -225,7 +264,21 @@ export class PeerSessionClient extends IGameSessionClient {
         if (this._handshakeResolver) {
           this._handshakeResolver();
         }
-        this._stateListeners.forEach((cb) => cb(view));
+        this._stateListeners.forEach((cb) => {
+          try {
+            cb(view);
+          } catch (err) {
+            console.warn('Ошибка слушателя состояния клиента:', err);
+          }
+        });
+      }
+    } else if (msg.type === MessageType.JOIN_REJECTED) {
+      if (this._joinRetryTimer) {
+        clearInterval(this._joinRetryTimer);
+        this._joinRetryTimer = null;
+      }
+      if (this._handshakeRejecter) {
+        this._handshakeRejecter(msg.payload?.reason || 'Хост отклонил подключение к комнате.');
       }
     } else if (msg.type === MessageType.MATCH_FINISHED && msg.payload?.summary) {
       const msgVersion = msg.stateVersion ?? this._lastStateVersion;
@@ -250,7 +303,14 @@ export class PeerSessionClient extends IGameSessionClient {
           // Ошибка сохранения истории не должна блокировать показ итогов матча
         }
       }
-      this._finishListeners.forEach((cb) => cb(summary));
+      if (this._localDisconnect) return;
+      this._finishListeners.forEach((cb) => {
+        try {
+          cb(summary);
+        } catch (err) {
+          console.warn('Ошибка слушателя итогов матча:', err);
+        }
+      });
     } else if (msg.type === MessageType.PLAYER_LEFT) {
       this._emitOpponentLeft({ nickname: msg.payload?.nickname || '' });
     }
@@ -259,7 +319,13 @@ export class PeerSessionClient extends IGameSessionClient {
   _emitOpponentLeft(info) {
     if (this._localDisconnect || this._opponentLeftNotified) return;
     this._opponentLeftNotified = true;
-    this._opponentLeftListeners.forEach((cb) => cb(info));
+    this._opponentLeftListeners.forEach((cb) => {
+      try {
+        cb(info);
+      } catch (err) {
+        console.warn('Ошибка слушателя выхода соперника:', err);
+      }
+    });
   }
 
   submitFleet(ships) {
@@ -307,6 +373,8 @@ export class PeerSessionClient extends IGameSessionClient {
       this._cancelHandshake();
       this._cancelHandshake = null;
     }
+    this._handshakeResolver = null;
+    this._handshakeRejecter = null;
     if (this._joinRetryTimer) {
       clearInterval(this._joinRetryTimer);
       this._joinRetryTimer = null;
