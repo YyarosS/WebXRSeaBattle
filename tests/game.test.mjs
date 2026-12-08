@@ -376,4 +376,34 @@ describe('GameEngine', () => {
     assert.equal(host.isReady, false);
     assert.equal(guest.isReady, false);
   });
+
+  it('rejects third player, incomplete fleet readiness, vertical out-of-bounds ships, and shots at blocked halo cells', () => {
+    const engine = new GameEngine();
+    assert.ok(engine.registerPlayer('host', 'Host', PlayerRole.HOST));
+    assert.ok(engine.registerPlayer('guest', 'Guest', PlayerRole.GUEST));
+    assert.equal(engine.registerPlayer('extra', 'Extra', PlayerRole.GUEST), null);
+
+    const board = new Board(10);
+    assert.equal(board.canPlaceShip(4, { x: 0, y: 7 }, Orientation.VERTICAL), false);
+    assert.equal(board.canPlaceShip(4, { x: 0, y: 6 }, Orientation.VERTICAL), true);
+
+    engine.startPlacement();
+    // Ready without complete fleet must fail
+    assert.equal(engine.setPlayerReady('host', true), false);
+
+    assert.equal(engine.submitFleet('host', makeValidFleet()), true);
+    assert.equal(engine.submitFleet('guest', makeValidFleet()), true);
+    assert.equal(engine.setPlayerReady('host', true), true);
+    assert.equal(engine.setPlayerReady('guest', true), true);
+
+    // Host sinks guest's 1-deck ship at (3,4) -> halo cell (3,3) becomes BLOCKED
+    const sunk = engine.processShot('host', { x: 3, y: 4 });
+    assert.equal(sunk.outcome, ShotOutcome.SUNK);
+    assert.equal(engine.currentTurnPlayerId, 'host');
+
+    // Shooting at BLOCKED halo cell (3,3) is INVALID and must NOT pass turn to guest
+    const blockedShot = engine.processShot('host', { x: 3, y: 3 });
+    assert.equal(blockedShot.outcome, ShotOutcome.INVALID);
+    assert.equal(engine.currentTurnPlayerId, 'host');
+  });
 });

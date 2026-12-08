@@ -20,6 +20,7 @@ import { MatchSummary, BattleHistoryRecord } from '../scripts/server/MatchSummar
 import { MatchResultCalculator } from '../scripts/server/MatchResultCalculator.js';
 import { IBattleHistoryRepository, LocalFileHistoryRepository } from '../scripts/server/BattleHistoryRepository.js';
 import { HostGameSession } from '../scripts/server/HostGameSession.js';
+import { LocalHostClientAdapter, PeerSessionClient } from '../scripts/client/IGameSessionClient.js';
 
 function makeValidFleet() {
   return [
@@ -403,5 +404,272 @@ describe('HostGameSession', () => {
     await assert.rejects(() => failedSession.createSession('Host'), /network down/);
     assert.equal(failedSession.sessionCode, null);
     assert.equal(failedSession.engine.getPlayer('host'), null);
+  });
+
+  it('re-broadcasts state on transport reconnect, ignores foreign sessionCode, and resets host on guest leave during BATTLE', async () => {
+    const transport = new MockTransport();
+    const reconnectHandlers = [];
+    transport.onReconnect = (cb) => reconnectHandlers.push(cb);
+
+    const session = new HostGameSession({ transport });
+    const leftNotices = [];
+    session.synchronizer.registerLocalListener('host', {
+      onState: () => {},
+      onOpponentLeft: (info) => leftNotices.push(info),
+    });
+
+    const code = await session.createSession('Host');
+    // Foreign sessionCode message must be ignored
+    transport.emitMessage('stranger', {
+      type: MessageType.JOIN_REQUEST,
+      sessionCode: 'WRONG1',
+      payload: { nickname: 'Stranger' },
+    });
+    assert.equal(session.engine.getPlayer('guest'), null);
+
+    // Auto-registration on FLEET_SUBMIT from senderId='guest'
+    transport.emitMessage('guest-peer', {
+      type: MessageType.FLEET_SUBMIT,
+      sessionCode: code.value,
+      senderId: 'guest',
+      payload: { nickname: 'GuestAuto', ships: makeValidFleet().map((s) => s.toJSON()) },
+    });
+    assert.equal(session.engine.getPlayer('guest')?.nickname, 'GuestAuto');
+
+    assert.equal(session.handleFleetSubmit('host', makeValidFleet()), true);
+    assert.equal(session.handleReadyToggle('host', true), true);
+    assert.equal(session.handleReadyToggle('guest', true), true);
+    assert.equal(session.engine.phase, GamePhase.BATTLE);
+
+    // Transport reconnect triggers fresh STATE_SNAPSHOT broadcast
+    const sentBefore = transport.sent.length;
+    reconnectHandlers.forEach((cb) => cb());
+    assert.equal(transport.sent.length, sentBefore + 1);
+    assert.equal(transport.sent[transport.sent.length - 1].msg.type, MessageType.STATE_SNAPSHOT);
+
+    // notifyPeersHostLeft sends PLAYER_LEFT to connected guest
+    session.notifyPeersHostLeft();
+    assert.equal(transport.sent[transport.sent.length - 1].msg.type, MessageType.PLAYER_LEFT);
+
+    // Guest disconnect during BATTLE resets host to PLACEMENT and notifies host
+    transport.emitDisconnect('guest-peer');
+    assert.equal(session.engine.phase, GamePhase.PLACEMENT);
+    assert.equal(session.engine.getPlayer('host').ownBoard.ships.length, 0);
+    assert.equal(leftNotices.length, 1);
+    assert.equal(leftNotices[0].nickname, 'GuestAuto');
+  });
+});
+
+describe('StateSynchronizer edge cases & MqttRelayTransport failover', () => {
+  it('isolates failing local listeners, increments stateVersion monotonically, and delivers control packets', () => {
+    const engine = new GameEngine();
+    engine.registerPlayer('host', 'Host', PlayerRole.HOST);
+    engine.registerPlayer('guest', 'Guest', PlayerRole.GUEST);
+    engine.startPlacement();
+
+    const policy = new FleetAccessPolicy();
+    const transport = new MockTransport();
+    const sync = new StateSynchronizer(transport, 'ABC234');
+    const peers = new Map([['guest', 'peer-g']]);
+
+    sync.registerLocalListener('host', {
+      onState: () => { throw new Error('UI error'); },
+      onSummary: () => { throw new Error('summary UI error'); },
+      onOpponentLeft: () => { throw new Error('left UI error'); },
+    });
+
+    // Even if local listener throws, remote peer must still receive STATE_SNAPSHOT
+    sync.broadcastState(engine, policy, peers);
+    sync.broadcastState(engine, policy, peers);
+    assert.equal(sync.stateVersion, 2);
+    assert.equal(transport.sent.length, 2);
+    assert.equal(transport.sent[0].msg.stateVersion, 1);
+    assert.equal(transport.sent[1].msg.stateVersion, 2);
+
+    // sendMatchSummary, sendPlayerLeft, sendJoinRejected, notifyLocalOpponentLeft
+    sync.sendMatchSummary('peer-g', { outcome: BattleOutcome.LOSS }, 'host');
+    sync.sendPlayerLeft('peer-g', { nickname: 'Host' });
+    sync.sendJoinRejected('peer-x', 'Busy');
+    sync.notifyLocalOpponentLeft('host', { nickname: 'Guest' });
+
+    const types = transport.sent.map((m) => m.msg.type);
+    assert.ok(types.includes(MessageType.MATCH_FINISHED));
+    assert.ok(types.includes(MessageType.PLAYER_LEFT));
+    assert.ok(types.includes(MessageType.JOIN_REJECTED));
+
+    sync.unregisterLocalListener('host');
+    assert.equal(sync._localListeners.size, 0);
+    sync.registerLocalListener('host', { onState: () => {} });
+    sync.clearLocalListeners();
+    assert.equal(sync._localListeners.size, 0);
+  });
+
+  it('MqttRelayTransport fails over to second broker, supports switchToNextBroker, and ignores malformed/self packets', async () => {
+    const t = new MqttRelayTransport(['wss://bad-broker', 'wss://good-broker-1', 'wss://good-broker-2']);
+    const received = [];
+    t.onMessage((from, msg) => received.push({ from, msg }));
+
+    // Invalid peerId rejected immediately
+    await assert.rejects(() => t.host('bad peer!'), /Некорректный идентификатор/);
+    await assert.rejects(() => t.connect('bad peer!'), /Некорректный код/);
+
+    const makeMockClient = (shouldFail) => {
+      const listeners = new Map();
+      return {
+        connected: !shouldFail,
+        options: { reconnectPeriod: 0 },
+        on(ev, fn) {
+          if (!listeners.has(ev)) listeners.set(ev, []);
+          listeners.get(ev).push(fn);
+        },
+        emit(ev, ...args) { (listeners.get(ev) || []).forEach((fn) => fn(...args)); },
+        subscribe(_topic, _opts, cb) { cb(null); },
+        publish() {},
+        end() {},
+      };
+    };
+
+    const clientsByUrl = new Map();
+    const prevWin = globalThis.window;
+    globalThis.window = {
+      mqtt: {
+        connect(url) {
+          const fail = url.includes('bad-broker');
+          const c = makeMockClient(fail);
+          clientsByUrl.set(url, c);
+          queueMicrotask(() => {
+            if (fail) c.emit('error', new Error('broker down'));
+            else c.emit('connect');
+          });
+          return c;
+        },
+      },
+    };
+
+    try {
+      await t.host('host-1');
+      assert.equal(t._activeBrokerIndex, 1);
+
+      // Malformed JSON and self-echo must be ignored
+      const c1 = clientsByUrl.get('wss://good-broker-1');
+      c1.emit('message', 'topic', '{not-json');
+      c1.emit('message', 'topic', JSON.stringify({ from: 'host-1', msg: { type: 'ECHO' } }));
+      c1.emit('message', 'topic', JSON.stringify({ from: 'guest-1', msg: { type: 'OK' } }));
+      assert.equal(received.length, 1);
+      assert.equal(received[0].msg.type, 'OK');
+
+      // switchToNextBroker advances to broker 2, then returns false when exhausted
+      assert.equal(await t.switchToNextBroker(), true);
+      assert.equal(t._activeBrokerIndex, 2);
+      assert.equal(await t.switchToNextBroker(), false);
+    } finally {
+      t.close();
+      globalThis.window = prevWin;
+    }
+  });
+});
+
+describe('End-to-end two-player synchronization (Host + Guest)', () => {
+  it('synchronizes lobby, fleet isolation, turns, match finish, and mutual rematch over paired transport', async () => {
+    // Paired in-memory transport simulating real bidirectional network
+    const bus = new Map();
+    class PairedTransport extends IPeerTransport {
+      constructor() {
+        super();
+        this.localId = '';
+        this._msg = [];
+        this._disc = [];
+      }
+      async host(peerId) {
+        this.localId = peerId;
+        bus.set(peerId, this);
+      }
+      async connect(peerId) {
+        this.localId = 'guest-peer-e2e';
+        this.remoteId = peerId;
+        bus.set(this.localId, this);
+      }
+      send(peerId, msg) {
+        const target = bus.get(peerId);
+        if (target) {
+          const cloned = JSON.parse(JSON.stringify(msg));
+          target._msg.forEach((cb) => cb(this.localId, cloned));
+        }
+      }
+      onMessage(cb) { this._msg.push(cb); }
+      onDisconnect(cb) { this._disc.push(cb); }
+      close() { bus.delete(this.localId); }
+    }
+
+    const hostTransport = new PairedTransport();
+    const guestTransport = new PairedTransport();
+    const hostSession = new HostGameSession({ transport: hostTransport });
+    const hostClient = new LocalHostClientAdapter(hostSession);
+    const guestClient = new PeerSessionClient(guestTransport);
+
+    const hostViews = [];
+    const guestViews = [];
+    const hostSummaries = [];
+    const guestSummaries = [];
+    hostClient.onStateUpdate((v) => hostViews.push(v));
+    guestClient.onStateUpdate((v) => guestViews.push(v));
+    hostClient.onMatchFinished((s) => hostSummaries.push(s));
+    guestClient.onMatchFinished((s) => guestSummaries.push(s));
+
+    // 1. Host creates room & guest connects
+    const code = await hostClient.connect('', 'HostPlayer');
+    await guestClient.connect(code.value, 'GuestPlayer');
+    assert.equal(guestViews.length >= 1, true);
+    assert.equal(hostViews[hostViews.length - 1].opponentJoined, true);
+    assert.equal(guestViews[guestViews.length - 1].opponentNickname, 'HostPlayer');
+
+    // 2. Both submit fleets and confirm readiness
+    hostClient.submitFleet(makeValidFleet());
+    guestClient.submitFleet(makeValidFleet());
+    hostClient.setReady(true);
+    guestClient.setReady(true);
+
+    const lastHost = hostViews[hostViews.length - 1];
+    const lastGuest = guestViews[guestViews.length - 1];
+    assert.equal(lastHost.phase, GamePhase.BATTLE);
+    assert.equal(lastGuest.phase, GamePhase.BATTLE);
+    assert.equal(lastHost.stateVersion, lastGuest.stateVersion);
+
+    // 3. Fleet isolation: neither side sees enemy un-sunk ships
+    assert.equal(lastHost.sunkOpponentShips.length, 0);
+    assert.equal(lastGuest.sunkOpponentShips.length, 0);
+    assert.equal(lastHost.trackingGrid.flat().includes(CellState.SHIP), false);
+    assert.equal(lastGuest.trackingGrid.flat().includes(CellState.SHIP), false);
+
+    // 4. Turn alternation on miss, repeat turn on hit/sunk
+    await hostClient.fireShot({ x: 9, y: 9 }); // miss -> guest's turn
+    assert.equal(guestViews[guestViews.length - 1].currentTurnPlayerId, 'guest');
+
+    // Guest sinks all host ships
+    for (const s of makeValidFleet()) {
+      for (const c of s.getOccupiedCells()) {
+        if (guestViews[guestViews.length - 1].phase === GamePhase.BATTLE) {
+          guestClient.fireShot(c);
+          await new Promise((r) => setImmediate(r));
+        }
+      }
+    }
+
+    assert.equal(hostViews[hostViews.length - 1].phase, GamePhase.FINISHED);
+    assert.equal(guestViews[guestViews.length - 1].phase, GamePhase.FINISHED);
+    assert.equal(hostSummaries.length, 1);
+    assert.equal(guestSummaries.length, 1);
+    assert.equal(hostSummaries[0].outcome, BattleOutcome.LOSS);
+    assert.equal(guestSummaries[0].outcome, BattleOutcome.WIN);
+
+    // 5. Mutual rematch resets both players to PLACEMENT with fresh stateVersion
+    hostClient.requestRematch();
+    assert.equal(hostViews[hostViews.length - 1].phase, GamePhase.FINISHED);
+    guestClient.requestRematch();
+    assert.equal(hostViews[hostViews.length - 1].phase, GamePhase.PLACEMENT);
+    assert.equal(guestViews[guestViews.length - 1].phase, GamePhase.PLACEMENT);
+
+    hostClient.disconnect({ notifyPeer: false });
+    guestClient.disconnect({ notifyPeer: false });
   });
 });

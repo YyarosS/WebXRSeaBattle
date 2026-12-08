@@ -381,6 +381,62 @@ describe('IGameSessionClient, LocalHostClientAdapter & PeerSessionClient', () =>
     });
     assert.equal(states.length, 1);
   });
+
+  it('PeerSessionClient ignores stale stateVersion, switches broker on handshake timeout, and resends JOIN_REQUEST on reconnect', async () => {
+    const transport = new MockTransport();
+    const reconnectHandlers = [];
+    transport.onReconnect = (cb) => reconnectHandlers.push(cb);
+
+    let brokerIdx = 0;
+    transport.switchToNextBroker = async () => {
+      brokerIdx += 1;
+      return brokerIdx === 1;
+    };
+
+    const origSend = transport.send.bind(transport);
+    transport.send = (peerId, msg) => {
+      origSend(peerId, msg);
+      // Respond only on the second broker (brokerIdx === 1)
+      if (brokerIdx === 1 && msg.type === MessageType.JOIN_REQUEST) {
+        queueMicrotask(() => {
+          transport.emitMessage(peerId, {
+            type: MessageType.STATE_SNAPSHOT,
+            sessionCode: 'ABC234',
+            payload: { view: { stateVersion: 3, phase: GamePhase.PLACEMENT } },
+          });
+        });
+      }
+    };
+
+    const client = new PeerSessionClient(transport);
+    // Speed up handshake timeout for unit test
+    const origWait = client._waitForHostSnapshot.bind(client);
+    client._waitForHostSnapshot = (nick) => origWait(nick, 40);
+
+    const states = [];
+    client.onStateUpdate((v) => states.push(v));
+    await client.connect('ABC234', 'Guest');
+
+    assert.equal(brokerIdx, 1);
+    assert.equal(states.length, 1);
+    assert.equal(states[0].stateVersion, 3);
+
+    // Stale snapshot with older stateVersion (2 < 3) must be ignored
+    await client._handleMessage({
+      type: MessageType.STATE_SNAPSHOT,
+      sessionCode: 'ABC234',
+      payload: { view: { stateVersion: 2, phase: GamePhase.LOBBY } },
+    });
+    assert.equal(states.length, 1);
+
+    // Reconnect re-sends JOIN_REQUEST
+    const sentBefore = transport.sent.length;
+    reconnectHandlers.forEach((cb) => cb());
+    assert.equal(transport.sent.length, sentBefore + 1);
+    assert.equal(transport.sent[transport.sent.length - 1].msg.type, MessageType.JOIN_REQUEST);
+
+    client.disconnect({ notifyPeer: false });
+  });
 });
 
 describe('GridRaycaster', () => {
@@ -880,6 +936,32 @@ describe('AppController', () => {
       assert.equal(app.sessionClient, null);
       assert.equal(app.hudView.currentScreen, 'menu');
       assert.equal(app.hudView.els.noticeModal.classList.contains('hidden'), false);
+    } finally {
+      globalThis.document = prevDoc;
+      globalThis.window = prevWin;
+    }
+  });
+
+  it('_createTransport selects BroadcastChannel on ?local=1, MqttRelay when mqtt exists, and PeerJs as fallback', () => {
+    const doc = makeMockDocument();
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+    globalThis.document = doc;
+
+    try {
+      const app = new AppController({ THREE: null, GLTFLoader: null, doc });
+
+      globalThis.window = { location: { search: '?local=1' }, mqtt: {}, Peer: class {} };
+      assert.equal(app._createTransport().constructor.name, 'BroadcastChannelTransport');
+
+      globalThis.window = { location: { search: '' }, mqtt: { connect() {} }, Peer: class {} };
+      assert.equal(app._createTransport().constructor.name, 'MqttRelayTransport');
+
+      globalThis.window = { location: { search: '' }, Peer: class {} };
+      assert.equal(app._createTransport().constructor.name, 'PeerJsTransport');
+
+      globalThis.window = { location: { search: '' } };
+      assert.equal(app._createTransport().constructor.name, 'BroadcastChannelTransport');
     } finally {
       globalThis.document = prevDoc;
       globalThis.window = prevWin;
