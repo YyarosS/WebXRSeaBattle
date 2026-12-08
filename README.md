@@ -8,11 +8,11 @@
   Браузерный «Морской бой» для двоих с 3D-полями в дополненной реальности (WebAR). Работает прямо в браузере без установки приложений и регистрации.
 </p>
 
-## Скриншоты
-
-| Главное меню | Расстановка кораблей | Бой |
-| :---: | :---: | :---: |
-| ![Главное меню](./docs/screenshots/menu.png) | ![Расстановка кораблей](./docs/screenshots/placement.png) | ![Игровой процесс](./docs/screenshots/game.png) |
+<p align="center">
+  <img src="./docs/screenshots/menu.png" alt="Главное меню" width="32%">
+  <img src="./docs/screenshots/placement.png" alt="Расстановка кораблей" width="32%">
+  <img src="./docs/screenshots/game.png" alt="Игровой процесс" width="32%">
+</p>
 
 ## На каких устройствах работает
 
